@@ -155,6 +155,7 @@ export interface OrderResult {
   status: string;
   source: string;
   created_at: string;
+  payment_method?: string | null;
   low_stock: string[];
 }
 

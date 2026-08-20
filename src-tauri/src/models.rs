@@ -174,6 +174,10 @@ pub struct OrderResult {
     pub status: String,
     pub source: String,
     pub created_at: String,
+    /// The payment method recorded on the order (echoed back so the cashier can
+    /// route a finalized captain takeaway to cash vs card in its drawer).
+    #[serde(default)]
+    pub payment_method: Option<String>,
     /// Names of raw materials that dropped to/under their alert threshold.
     pub low_stock: Vec<String>,
 }

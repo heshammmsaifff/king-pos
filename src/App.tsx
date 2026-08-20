@@ -59,6 +59,9 @@ interface Shift {
   openingCash: number;
   totalSalesCash: number;
   totalSalesCard: number;
+  /** Captain takeaway sales (finalized on the server), tracked separately but
+   *  counted as cash in the expected drawer. */
+  captainTakeaway?: number;
   salesCount: number;
   actualCash?: number;
   difference?: number;
@@ -220,7 +223,9 @@ function CloseShiftModal({
 }) {
   const [actualCashInput, setActualCashInput] = useState<string>("");
   const totalExp = shift.totalExpenses || 0;
-  const expectedCash = shift.openingCash + shift.totalSalesCash - totalExp;
+  const cap = shift.captainTakeaway || 0;
+  const cashCombined = shift.totalSalesCash + cap;
+  const expectedCash = shift.openingCash + cashCombined - totalExp;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -259,9 +264,21 @@ function CloseShiftModal({
                 <span>{shift.openingCash.toFixed(2)} ج.م</span>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "var(--success-color)" }}>
-                <span>مبيعات نقدي (كاش):</span>
+                <span>مبيعات نقدي (كاشير):</span>
                 <span>+{shift.totalSalesCash.toFixed(2)} ج.م</span>
               </div>
+              {cap > 0 && (
+                <>
+                  <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "#a855f7" }}>
+                    <span>تيك أواي الكابتن (نقدي):</span>
+                    <span>+{cap.toFixed(2)} ج.م</span>
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", fontWeight: "bold" }}>
+                    <span>إجمالي الكاش (كاشير + كابتن):</span>
+                    <span>{cashCombined.toFixed(2)} ج.م</span>
+                  </div>
+                </>
+              )}
               <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "var(--accent-color)" }}>
                 <span>مبيعات بطاقة (فيزا):</span>
                 <span>+{shift.totalSalesCard.toFixed(2)} ج.م</span>
@@ -313,8 +330,10 @@ function ShiftStatusModal({
   onClose: () => void;
 }) {
   const totalExp = shift.totalExpenses || 0;
-  const expectedCash = shift.openingCash + shift.totalSalesCash - totalExp;
-  const totalSales = shift.totalSalesCash + shift.totalSalesCard;
+  const cap = shift.captainTakeaway || 0;
+  const cashCombined = shift.totalSalesCash + cap;
+  const expectedCash = shift.openingCash + cashCombined - totalExp;
+  const totalSales = shift.totalSalesCash + shift.totalSalesCard + cap;
 
   return (
     <div className="modal-overlay" style={{ zIndex: 999 }} onClick={onClose}>
@@ -347,9 +366,21 @@ function ShiftStatusModal({
               <span>{shift.openingCash.toFixed(2)} ج.م</span>
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "var(--success-color)" }}>
-              <span>مبيعات نقدي (كاش):</span>
+              <span>مبيعات نقدي (كاشير):</span>
               <span>+{shift.totalSalesCash.toFixed(2)} ج.م</span>
             </div>
+            {cap > 0 && (
+              <>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "#a855f7" }}>
+                  <span>تيك أواي الكابتن (نقدي):</span>
+                  <span>+{cap.toFixed(2)} ج.م</span>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", fontWeight: "bold" }}>
+                  <span>إجمالي الكاش (كاشير + كابتن):</span>
+                  <span>{cashCombined.toFixed(2)} ج.م</span>
+                </div>
+              </>
+            )}
             <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "#38bdf8" }}>
               <span>مبيعات بطاقة (فيزا):</span>
               <span>+{shift.totalSalesCard.toFixed(2)} ج.م</span>
@@ -699,6 +730,11 @@ function App() {
   // Latest handleSelectTable, callable from long-lived event listeners without
   // capturing a stale closure (used by the persistent "request check" toast).
   const handleSelectTableRef = useRef<(id: string) => void>(() => {});
+  // Latest open shift, for event listeners (captain takeaway → drawer).
+  const currentShiftRef = useRef<Shift | null>(null);
+  useEffect(() => {
+    currentShiftRef.current = currentShift;
+  }, [currentShift]);
 
   // Live feed: react to events pushed by the LAN server (Captain app).
   useEffect(() => {
@@ -720,11 +756,45 @@ function App() {
         const spaceName = tableId
           ? spacesRef.current.find((s) => s.id === tableId)?.name || tableId
           : null;
-        const where = spaceName ? `طاولة ${spaceName}` : "تيك اواي";
         playNotification(false);
-        toast.success(`طلب جديد من الكابتن (${where}) — #${o.order_number}`, { duration: 6000 });
+        // A captain takeaway (no table) is finalized + printed server-side. Add
+        // it to the open shift as a SEPARATE captain-takeaway bucket (counted as
+        // cash in the expected drawer), and confirm it.
+        if (!tableId) {
+          toast.success(`تم تسجيل وطباعة تيك أواي من الكابتن (${api.paymentMethodLabel(o.payment_method)}) — #${o.order_number}`, { duration: 6000 });
+          const sh = currentShiftRef.current;
+          if (sh) {
+            const total = Number(o.total || 0);
+            // Cash captain takeaway hits the drawer (its own bucket); an
+            // electronic one (visa/instapay/vodafone) goes to card sales instead.
+            const isCash = (o.payment_method || "cash") === "cash";
+            const soldItems = Array.isArray(o.items)
+              ? o.items.map((it: any) => ({
+                  productId: it.product_id,
+                  productName: it.product_name,
+                  quantity: it.quantity,
+                  price: it.price,
+                }))
+              : [];
+            const updated: Shift = {
+              ...sh,
+              captainTakeaway: (sh.captainTakeaway || 0) + (isCash ? total : 0),
+              totalSalesCard: sh.totalSalesCard + (isCash ? 0 : total),
+              salesCount: sh.salesCount + 1,
+              soldItems: [...(sh.soldItems || []), ...soldItems],
+            };
+            // Update the ref synchronously too, so a second takeaway arriving in
+            // the same tick (before React re-renders) accumulates instead of
+            // overwriting the first.
+            currentShiftRef.current = updated;
+            setCurrentShift(updated);
+            api.saveShift(updated).catch((e) => console.error("Error saving shift after captain takeaway:", e));
+          }
+          return;
+        }
+        toast.success(`طلب جديد من الكابتن (طاولة ${spaceName}) — #${o.order_number}`, { duration: 6000 });
 
-        if (!tableId || !Array.isArray(o.items)) return;
+        if (!Array.isArray(o.items)) return;
 
         // Reconstruct cart lines from the pushed items (use the local product
         // when known, otherwise a minimal stand-in).
@@ -937,6 +1007,7 @@ function App() {
       openingCash: openingCash,
       totalSalesCash: 0,
       totalSalesCard: 0,
+      captainTakeaway: 0,
       salesCount: 0,
       status: "open",
       expenses: [],
@@ -1056,7 +1127,9 @@ function App() {
     });
 
     const totalExp = currentShift.totalExpenses || 0;
-    const expectedCash = currentShift.openingCash + currentShift.totalSalesCash - totalExp;
+    const cap = currentShift.captainTakeaway || 0;
+    const cashCombined = currentShift.totalSalesCash + cap;
+    const expectedCash = currentShift.openingCash + cashCombined - totalExp;
     const difference = actualCash - expectedCash;
 
     const closedShift: Shift = {
@@ -1075,7 +1148,7 @@ function App() {
       toast.error("تعذّر حفظ الوردية المغلقة في قاعدة البيانات.");
     });
 
-    const salesTotal = closedShift.totalSalesCash + closedShift.totalSalesCard;
+    const salesTotal = closedShift.totalSalesCash + closedShift.totalSalesCard + cap;
     const diffText = closedShift.difference === 0 ? "متطابق" : closedShift.difference! < 0 ? `عجز (${closedShift.difference} ج.م)` : `زيادة (+${closedShift.difference} ج.م)`;
 
     let printText = `
@@ -1089,8 +1162,8 @@ function App() {
 تاريخ القفل: ${closedShift.closedAt}
 ------------------------------------------
 مبلغ فتح الدرج  : ${closedShift.openingCash.toFixed(2)} ج.م
-مبيعات كاش     : ${closedShift.totalSalesCash.toFixed(2)} ج.م
-مبيعات فيزا    : ${closedShift.totalSalesCard.toFixed(2)} ج.م
+مبيعات كاش (كاشير): ${closedShift.totalSalesCash.toFixed(2)} ج.م
+${cap > 0 ? `تيك أواي كابتن : ${cap.toFixed(2)} ج.م\nإجمالي الكاش   : ${cashCombined.toFixed(2)} ج.م\n` : ""}مبيعات فيزا    : ${closedShift.totalSalesCard.toFixed(2)} ج.م
 مجموع المبيعات  : ${salesTotal.toFixed(2)} ج.م
 عدد الفواتير    : ${closedShift.salesCount}
 إجمالي المصروفات: ${totalExp.toFixed(2)} - ج.م
@@ -2397,6 +2470,7 @@ function App() {
           printerName={printerName}
           shifts={shiftsForFilter}
           currentShiftId={currentShift?.id ?? null}
+          spaces={spaces}
           onClose={() => setShowInvoiceHistoryModal(false)}
         />
       )}

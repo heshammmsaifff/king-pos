@@ -770,6 +770,7 @@ pub fn create_order(conn: &mut Connection, order: &NewOrder) -> DbResult<OrderRe
         status: status.to_string(),
         source: order.source.clone(),
         created_at,
+        payment_method: order.payment_method.clone(),
         low_stock,
     })
 }
@@ -823,6 +824,7 @@ pub fn preview_order(conn: &Connection, order: &NewOrder) -> DbResult<OrderResul
         status: "pending".to_string(),
         source: order.source.clone(),
         created_at: Utc::now().to_rfc3339(),
+        payment_method: order.payment_method.clone(),
         low_stock: Vec::new(),
     })
 }

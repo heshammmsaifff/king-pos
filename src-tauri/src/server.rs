@@ -93,32 +93,66 @@ async fn create_order(
     State(state): State<AppState>,
     Json(mut payload): Json<NewOrder>,
 ) -> Result<Json<OrderResult>, ApiError> {
-    // Orders arriving over the LAN are from a captain and are not yet paid.
+    // Orders arriving over the LAN are from a captain.
     payload.source = "captain".to_string();
-    payload.paid = false;
+    // A takeaway from the captain has no table for the cashier to settle later,
+    // so it is FINALIZED here (persisted + stock deducted + customer receipt
+    // printed immediately). Dine-in/room orders stay preview-only and are
+    // settled at the cashier.
+    let is_takeaway = payload.table_id.is_none();
 
-    let (result, printer_name, bar_printer, kitchen_printer, restaurant_name, table_name) = {
-        let conn = state.db.lock().map_err(err)?;
-        // Resolve items + print a kitchen ticket. Stock is NOT deducted here —
-        // that happens once, when the cashier settles the bill.
-        let result = db::preview_order(&conn, &payload).map_err(err)?;
-        // Persist onto the table/room's open ticket so it survives even if the
-        // cashier UI is closed. Additive only (the captain can never remove).
-        if let Some(space_id) = &payload.table_id {
-            db::add_pending(&conn, space_id, &payload.items).map_err(err)?;
-        }
+    let (result, printer_name, bar_printer, kitchen_printer, restaurant_name, table_name, receipt_text) = {
+        let mut conn = state.db.lock().map_err(err)?;
         let printer = db::get_setting(&conn, "printer_name").map_err(err)?.unwrap_or_default();
         let bar = db::get_setting(&conn, "bar_printer_name").map_err(err)?.unwrap_or_default();
         let kitchen = db::get_setting(&conn, "kitchen_printer_name").map_err(err)?.unwrap_or_default();
         let name = db::get_setting(&conn, "restaurant_name")
             .map_err(err)?
             .unwrap_or_else(|| "nu".to_string());
+
+        let (result, receipt_text) = if is_takeaway {
+            // Attribute the sale to the currently open cashier shift (if any) so
+            // it shows up in shift reports.
+            payload.shift_id = db::get_current_shift(&conn)
+                .ok()
+                .flatten()
+                .and_then(|s| s.get("id").and_then(|v| v.as_str()).map(|x| x.to_string()));
+            payload.paid = true;
+            // Default the payment method to cash if the captain didn't pick one.
+            if payload.payment_method.as_deref().unwrap_or("").is_empty() {
+                payload.payment_method = Some("cash".to_string());
+            }
+
+            let tax_enabled = db::get_setting(&conn, "tax_enabled")
+                .map_err(err)?
+                .map(|v| v == "true")
+                .unwrap_or(true);
+            let tax_rate: f64 = db::get_setting(&conn, "tax_rate")
+                .map_err(err)?
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(14.0);
+
+            let result = db::create_order(&mut conn, &payload).map_err(err)?;
+            let text = build_takeaway_receipt(&result, &payload, tax_enabled, tax_rate);
+            (result, Some(text))
+        } else {
+            payload.paid = false;
+            // Resolve items only (stock deducts when the cashier settles).
+            let result = db::preview_order(&conn, &payload).map_err(err)?;
+            // Persist onto the table/room's open ticket so it survives even if
+            // the cashier UI is closed. Additive only (captain can't remove).
+            if let Some(space_id) = &payload.table_id {
+                db::add_pending(&conn, space_id, &payload.items).map_err(err)?;
+            }
+            (result, None)
+        };
+
         // Friendly table/room name for the kitchen ticket (fallback to the id).
         let tname = payload
             .table_id
             .as_ref()
             .map(|id| db::get_table(&conn, id).map(|t| t.name).unwrap_or_else(|_| id.clone()));
-        (result, printer, bar, kitchen, name, tname)
+        (result, printer, bar, kitchen, name, tname, receipt_text)
     };
 
     // Fire a separate preparation ticket to each destination that has items:
@@ -146,10 +180,78 @@ async fn create_order(
         }
     }
 
+    // For a finalized takeaway, print the customer receipt immediately on the
+    // main printer (the prep bons already printed above).
+    if let Some(text) = &receipt_text {
+        if !printer_name.trim().is_empty() {
+            if let Err(e) = print::print_image(&printer_name, text) {
+                eprintln!("takeaway receipt print failed: {}", e);
+            }
+        }
+    }
+
     // Notify the Cashier UI so the live feed updates.
     let _ = state.app.emit("captain-order", &result);
 
     Ok(Json(result))
+}
+
+/// Build the customer receipt (English-layout check with Arabic item names) for
+/// a captain takeaway that is finalized server-side. Mirrors the frontend
+/// `buildReceiptText` so both paths print the same layout.
+fn build_takeaway_receipt(
+    result: &OrderResult,
+    payload: &NewOrder,
+    tax_enabled: bool,
+    tax_rate: f64,
+) -> String {
+    let datetime = chrono::Local::now().format("%Y/%m/%d %I:%M %P").to_string();
+    let pay = match payload.payment_method.as_deref() {
+        Some("cash") => "CASH",
+        Some("visa") => "VISA",
+        Some("instapay") => "INSTAPAY",
+        Some("vodafone_cash") => "VF CASH",
+        Some("card") => "CARD",
+        _ => "",
+    };
+
+    let mut l = String::new();
+    l.push_str("#!doc:ltr\n[logo]\n#!cs Café & Restaurant\n[hr]\n");
+    l.push_str("#!c TAKEAWAY - تيك أواي\n");
+    l.push_str(&format!("#!b Order #{}\t{}\n", result.order_number, pay));
+    l.push_str(&format!("Date\t{}\n", datetime));
+    if let Some(c) = &payload.cashier {
+        if !c.trim().is_empty() {
+            l.push_str(&format!("Captain\t{}\n", c.trim()));
+        }
+    }
+    if !payload.note.trim().is_empty() {
+        l.push_str(&format!("Note\t{}\n", payload.note.trim()));
+    }
+    l.push_str("[hr]\n#!b ITEM\tQTY\tTOTAL\n[hr]\n");
+    for it in &result.items {
+        l.push_str(&format!(
+            "{} ({:.2})\t{}\t{:.2}\n",
+            it.product_name,
+            it.price,
+            it.quantity,
+            it.price * it.quantity as f64
+        ));
+    }
+    l.push_str("[hr]\n");
+    l.push_str(&format!("Subtotal\t{:.2}\n", result.subtotal));
+    let disc_pct = payload.discount_percent.clamp(0.0, 100.0);
+    if disc_pct > 0.0 {
+        let amt = result.subtotal * disc_pct / 100.0;
+        l.push_str(&format!("Discount ({}%)\t-{:.2}\n", disc_pct, amt));
+    }
+    if tax_enabled {
+        l.push_str(&format!("Tax ({}%)\t{:.2}\n", tax_rate, result.tax));
+    }
+    l.push_str(&format!("#!bs TOTAL\t{:.2} EGP\n", result.total));
+    l.push_str("[hr]\n#!c Thank you!\n#!c شكراً لزيارتكم\n[hr]\n");
+    l.push_str("#!r شارع كفر العدوي - برج ابو درهوس\n#!l 01067674340\n");
+    l
 }
 
 #[derive(Deserialize)]

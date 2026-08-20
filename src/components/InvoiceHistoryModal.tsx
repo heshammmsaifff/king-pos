@@ -13,6 +13,8 @@ interface Props {
   shifts?: { id: string; seq: number }[];
   /** The currently open shift id (default filter is this shift). */
   currentShiftId?: string | null;
+  /** Tables/rooms, to show a friendly name (instead of the raw id) on reprint. */
+  spaces?: api.TableRoom[];
   onClose: () => void;
 }
 
@@ -36,7 +38,8 @@ const td: React.CSSProperties = { padding: "9px", textAlign: "right", fontSize: 
 
 /** All paid invoices in one place: filter by date, open one to see its lines,
  *  and reprint it. Available to the cashier (not only Admin). */
-export const InvoiceHistoryModal: React.FC<Props> = ({ restaurantName, taxEnabled, taxRate, printerName, shifts = [], currentShiftId = null, onClose }) => {
+export const InvoiceHistoryModal: React.FC<Props> = ({ restaurantName, taxEnabled, taxRate, printerName, shifts = [], currentShiftId = null, spaces = [], onClose }) => {
+  const spaceName = (id: string | null) => (id ? spaces.find((s) => s.id === id)?.name || id : undefined);
   const today = ymd(new Date());
   const [fromDate, setFromDate] = useState<string>(today);
   const [toDate, setToDate] = useState<string>(today);
@@ -95,7 +98,7 @@ export const InvoiceHistoryModal: React.FC<Props> = ({ restaurantName, taxEnable
       dateStr: formatDateTime12(new Date(o.created_at)),
       cashier: o.cashier || undefined,
       method: o.payment_method,
-      tableLabel: o.order_type === "dine_in" ? (o.table_id || undefined) : undefined,
+      tableLabel: o.order_type === "dine_in" ? spaceName(o.table_id) : undefined,
       items: o.items.map((it) => ({ name: it.product_name, price: it.price, quantity: it.quantity })),
       subtotal: o.subtotal,
       discountAmount,

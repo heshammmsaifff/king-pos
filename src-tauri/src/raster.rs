@@ -463,6 +463,35 @@ Tax (14%)\t37.55
     }
 
     #[test]
+    fn preview_takeaway_check() {
+        // Mirrors server::build_takeaway_receipt output for a captain takeaway.
+        let s = "#!doc:ltr
+[logo]
+#!cs Café & Restaurant
+[hr]
+#!c TAKEAWAY - تيك أواي
+#!b Order #8492\t
+Date\t2026/08/13 9:40 pm
+Captain\tMohamed
+[hr]
+#!b ITEM\tQTY\tTOTAL
+[hr]
+قهوة مظبوط (45.00)\t2\t90.00
+ساندوتش حلومي مشوي (60.00)\t1\t60.00
+[hr]
+Subtotal\t150.00
+Tax (14%)\t21.00
+#!bs TOTAL\t171.00 EGP
+[hr]
+#!c Thank you!
+#!c شكراً لزيارتكم
+[hr]
+#!r شارع كفر العدوي - برج ابو درهوس
+#!l 01067674340";
+        save_png("takeaway_preview.png", s);
+    }
+
+    #[test]
     fn preview_arabic_bon() {
         let s = "#!compact
 #!doc:rtl

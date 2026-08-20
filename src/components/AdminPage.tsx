@@ -558,8 +558,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       return;
     }
     const totalExp = sh.totalExpenses || 0;
-    const expected = (sh.openingCash || 0) + (sh.totalSalesCash || 0) - totalExp;
-    const salesTotal = (sh.totalSalesCash || 0) + (sh.totalSalesCard || 0);
+    const cap = sh.captainTakeaway || 0;
+    const cashCombined = (sh.totalSalesCash || 0) + cap;
+    const expected = (sh.openingCash || 0) + cashCombined - totalExp;
+    const salesTotal = (sh.totalSalesCash || 0) + (sh.totalSalesCard || 0) + cap;
     const diff = sh.difference !== undefined ? sh.difference : (sh.actualCash || 0) - expected;
     const diffText = diff === 0 ? "متطابق" : diff < 0 ? `عجز (${diff.toFixed(2)} ج.م)` : `زيادة (+${diff.toFixed(2)} ج.م)`;
 
@@ -574,8 +576,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 تاريخ القفل: ${sh.closedAt || "-"}
 ------------------------------------------
 مبلغ فتح الدرج  : ${(sh.openingCash || 0).toFixed(2)} ج.م
-مبيعات كاش     : ${(sh.totalSalesCash || 0).toFixed(2)} ج.م
-مبيعات فيزا    : ${(sh.totalSalesCard || 0).toFixed(2)} ج.م
+مبيعات كاش (كاشير): ${(sh.totalSalesCash || 0).toFixed(2)} ج.م
+${cap > 0 ? `تيك أواي كابتن : ${cap.toFixed(2)} ج.م\nإجمالي الكاش   : ${cashCombined.toFixed(2)} ج.م\n` : ""}مبيعات فيزا    : ${(sh.totalSalesCard || 0).toFixed(2)} ج.م
 مجموع المبيعات  : ${salesTotal.toFixed(2)} ج.م
 عدد الفواتير    : ${sh.salesCount || 0}
 إجمالي المصروفات: ${totalExp.toFixed(2)} ج.م
@@ -1807,7 +1809,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     <tbody>
                       {shiftHistoryLogs.map((sh) => {
                         const totalExp = sh.totalExpenses || 0;
-                        const expected = sh.openingCash + sh.totalSalesCash - totalExp;
+                        const cap = sh.captainTakeaway || 0;
+                        const expected = sh.openingCash + sh.totalSalesCash + cap - totalExp;
                         const diff = sh.difference !== undefined ? sh.difference : ((sh.actualCash || 0) - expected);
                         return (
                           <tr key={sh.id} style={{ borderBottom: "1px solid var(--border-color)", transition: "background-color 0.2s" }} onMouseEnter={(e) => e.currentTarget.style.backgroundColor = "var(--bg-tertiary)"} onMouseLeave={(e) => e.currentTarget.style.backgroundColor = "transparent"}>
@@ -1816,7 +1819,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             <td style={{ padding: "12px 10px", direction: "ltr", textAlign: "right" }}>{sh.openedAt}</td>
                             <td style={{ padding: "12px 10px", direction: "ltr", textAlign: "right" }}>{sh.closedAt || "غير محدد"}</td>
                             <td style={{ padding: "12px 10px" }}>{sh.openingCash.toFixed(2)} ج.م</td>
-                            <td style={{ padding: "12px 10px" }}>{sh.totalSalesCash.toFixed(2)} ج.م</td>
+                            <td style={{ padding: "12px 10px" }} title={cap > 0 ? `كاشير ${sh.totalSalesCash.toFixed(2)} + كابتن ${cap.toFixed(2)}` : undefined}>
+                              {(sh.totalSalesCash + cap).toFixed(2)} ج.م{cap > 0 ? " *" : ""}
+                            </td>
                             <td style={{ padding: "12px 10px" }}>{sh.totalSalesCard.toFixed(2)} ج.م</td>
                             <td style={{ padding: "12px 10px", color: "var(--danger-color)" }}>{totalExp.toFixed(2)} ج.م</td>
                             <td style={{ padding: "12px 10px", fontWeight: "bold" }}>{expected.toFixed(2)} ج.م</td>
@@ -2042,7 +2047,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             const productStats: Record<string, { name: string, quantity: number, revenue: number }> = {};
 
             allShifts.forEach(sh => {
-              totalRevenue += (sh.totalSalesCash || 0) + (sh.totalSalesCard || 0);
+              totalRevenue += (sh.totalSalesCash || 0) + (sh.totalSalesCard || 0) + (sh.captainTakeaway || 0);
               totalExpenses += (sh.totalExpenses || 0);
 
               if (sh.soldItems) {
