@@ -218,7 +218,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     toast.success("تم تعديل اسم القسم.");
   };
 
-  const handleAddProductSubmit = (e: React.FormEvent) => {
+  const handleAddProductSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const priceVal = parseFloat(prodPrice);
     if (!prodName || isNaN(priceVal) || priceVal <= 0 || !prodCategory) {
@@ -226,11 +226,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       return;
     }
 
+    // Ingredients are OPTIONAL — a product can be sold without a recipe (nothing
+    // is deducted from stock when it sells). The admin can add a recipe later.
     const filteredRecipe = prodRecipe.filter((item) => item.quantity > 0);
-    if (filteredRecipe.length === 0) {
-      toast.error("يجب إضافة مكون واحد على الأقل للمنتج بكمية أكبر من الصفر.");
-      return;
-    }
 
     const minPriceVal = parseFloat(prodMinPrice);
     const minPrice = isNaN(minPriceVal) || minPriceVal < 0 ? 0 : minPriceVal;
@@ -250,8 +248,49 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       recipe: filteredRecipe,
     };
 
-    onAddProduct(savedProduct);
+    // Review dialog before confirming — with the recipe if any, or a clear
+    // warning that the product will have no ingredients (editable anytime).
+    const catName = categories.find((c) => c.id === prodCategory)?.name || "—";
+    const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
+    const rowsHtml = filteredRecipe
+      .map((r) => {
+        const ing = ingredients.find((i) => i.id === r.ingredientId);
+        if (!ing) return "";
+        const unit = ing.unitType === "weight" ? "جرام" : ing.unitType === "liquid" ? "مل" : ing.unitLabel;
+        return `<tr><td style="padding:4px 10px;text-align:right;">${esc(ing.name)}</td><td style="padding:4px 10px;color:#64748b;">${r.quantity} ${esc(unit)}</td></tr>`;
+      })
+      .join("");
+    const summaryHtml = `
+      <div style="text-align:right;font-size:0.95rem;line-height:1.9;">
+        <div><b>الاسم:</b> ${esc(prodName)}</div>
+        <div><b>القسم:</b> ${esc(catName)}</div>
+        <div><b>السعر:</b> ${priceVal.toFixed(2)} ج.م</div>
+        ${minPrice > 0 ? `<div><b>أقل سعر مسموح:</b> ${minPrice.toFixed(2)} ج.م</div>` : ""}
+      </div>`;
+    const hasRecipe = filteredRecipe.length > 0;
+    const detailHtml = hasRecipe
+      ? `${summaryHtml}<hr style="margin:12px 0;border-color:#e2e8f0;"/>
+         <div style="text-align:right;font-weight:bold;margin-bottom:6px;">الخامات (تُخصم من المخزون عند البيع):</div>
+         <table style="width:100%;border-collapse:collapse;font-size:0.9rem;">${rowsHtml}</table>`
+      : `${summaryHtml}<hr style="margin:12px 0;border-color:#e2e8f0;"/>
+         <div style="background:#fef3c7;border:1px solid #f59e0b;border-radius:8px;padding:10px;color:#92400e;font-weight:bold;text-align:center;">
+           ⚠️ سيتم ${editProdId ? "حفظ" : "إضافة"} المنتج <u>بدون خامات</u>.<br/>لن يُخصم أي مخزون عند بيعه. يمكنك التعديل لاحقًا وإضافة الخامات في أي وقت.
+         </div>`;
 
+    const result = await Swal.fire({
+      title: editProdId ? "مراجعة تعديل المنتج" : "مراجعة المنتج قبل الإضافة",
+      html: detailHtml,
+      icon: hasRecipe ? "question" : "warning",
+      showCancelButton: true,
+      confirmButtonText: editProdId ? "تأكيد التعديل" : "تأكيد الإضافة",
+      cancelButtonText: "رجوع للتعديل",
+      confirmButtonColor: hasRecipe ? "#22c55e" : "#f59e0b",
+      cancelButtonColor: "#6b7280",
+      reverseButtons: true,
+    });
+    if (!result.isConfirmed) return;
+
+    onAddProduct(savedProduct);
     resetProductForm();
     toast.success(editProdId ? "تم تعديل المنتج بنجاح!" : "تم إضافة المنتج الجديد بنجاح!");
   };
@@ -781,7 +820,7 @@ ${cap > 0 ? `تيك أواي كابتن : ${cap.toFixed(2)} ج.م\nإجمالي 
                   </div>
 
                   <div style={{ borderTop: "1px dashed var(--border-color)", paddingTop: "12px", marginTop: "5px" }}>
-                    <h5 style={{ fontWeight: "bold", marginBottom: "8px", fontSize: "0.85rem" }}>وصفة تحضير المنتج (المكونات) <span style={{ color: "var(--danger-color)" }}>*</span>:</h5>
+                    <h5 style={{ fontWeight: "bold", marginBottom: "8px", fontSize: "0.85rem" }}>وصفة تحضير المنتج (المكونات) <span style={{ color: "var(--text-secondary)", fontWeight: "normal" }}>(اختياري)</span>:</h5>
                     <select
                       onChange={(e) => {
                         if (e.target.value) {
