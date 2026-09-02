@@ -235,7 +235,7 @@ fn classify(raw: &str) -> (Style, Kind) {
 
 fn column_fracs(n: usize) -> Vec<f32> {
     match n {
-        2 => vec![0.66, 0.34],
+        2 => vec![0.72, 0.28],
         3 => vec![0.52, 0.16, 0.32],
         4 => vec![0.40, 0.18, 0.20, 0.22],
         _ => vec![1.0 / n as f32; n],
@@ -266,8 +266,8 @@ pub fn render_receipt(content: &str) -> (usize, usize, Vec<u8>) {
         }
     }
 
-    let base_px: f32 = if compact { 24.0 } else { 30.0 };
-    let base_lh: f32 = if compact { 30.0 } else { 40.0 };
+    let base_px: f32 = if compact { 28.0 } else { 30.0 };
+    let base_lh: f32 = if compact { 36.0 } else { 40.0 };
 
     // Pre-classify to compute total height (variable per-line by scale).
     let parsed: Vec<(Style, Kind)> = raw_lines.iter().map(|l| classify(l)).collect();
@@ -499,15 +499,17 @@ Tax (14%)\t21.00
 #!b بون تحضير
 #!c 2026/08/13 9:25 pm
 #!hx room 1
-ملاحظة\tبدون سكر
+#!bs ملاحظة عامة: بدون سكر وسريع لو سمحت
 [hr]
-#!b الصنف\tالعدد
+#!bs الصنف\tالعدد
 [hr]
-#!b قهوة مظبوط\t2
+#!bs قهوة مظبوط\t2
+#!bs   - ملاحظة: سكر خفيف
 [hr]
-#!b مياه معدنية\t1
+#!bs مياه معدنية\t1
 [hr]
-#!b ساندوتش حلومي مشوي\t3
+#!bs ساندوتش حلومي مشوي\t3
+#!bs   - ملاحظة: بدون طماطم
 [hr]";
         save_png("bon_preview.png", s);
     }

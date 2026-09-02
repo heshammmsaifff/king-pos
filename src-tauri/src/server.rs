@@ -377,18 +377,18 @@ fn format_dest_ticket(
         None => out.push_str("#!c تيك أواي\n"),
     }
     if !note.trim().is_empty() {
-        out.push_str(&format!("ملاحظة\t{}\n", note.trim()));
+        out.push_str(&format!("#!bs ملاحظة عامة: {}\n", note.trim()));
     }
     out.push_str("[hr]\n");
-    out.push_str("#!b الصنف\tالعدد\n");
+    out.push_str("#!bs الصنف\tالعدد\n");
     out.push_str("[hr]\n");
-    // Two bold columns: item name on the RIGHT, quantity on the LEFT (no ×).
+    // Two bold larger columns: item name on the RIGHT, quantity on the LEFT (no ×).
     // A horizontal rule separates every item from the next.
     let last = items.len().saturating_sub(1);
     for (idx, it) in items.iter().enumerate() {
-        out.push_str(&format!("#!b {}\t{}\n", it.product_name, it.quantity));
+        out.push_str(&format!("#!bs {}\t{}\n", it.product_name, it.quantity));
         if !it.notes.is_empty() {
-            out.push_str(&format!("#!b    ملاحظة: {}\n", it.notes));
+            out.push_str(&format!("#!bs   - ملاحظة: {}\n", it.notes));
         }
         if idx < last {
             out.push_str("[hr]\n");

@@ -1816,13 +1816,13 @@ ${cap > 0 ? `تيك أواي كابتن : ${cap.toFixed(2)} ج.م\nإجمالي 
         `#!c ${formatDateTime12(new Date())}`,
         spaceName ? `#!hx ${spaceName}` : "#!c تيك أواي",
       ];
-      if (generalNote) L.push(`ملاحظة\t${generalNote}`);
-      L.push("[hr]", "#!b الصنف\tالعدد", "[hr]");
-      // Two BOLD columns: item name on the RIGHT, quantity on the LEFT (no ×).
+      if (generalNote) L.push(`#!bs ملاحظة عامة: ${generalNote}`);
+      L.push("[hr]", "#!bs الصنف\tالعدد", "[hr]");
+      // Two BOLD larger columns: item name on the RIGHT, quantity on the LEFT (no ×).
       // A horizontal rule separates every item from the next.
       groupItems.forEach((it, idx) => {
-        L.push(`#!b ${it.name}\t${it.quantity}`);
-        if (it.notes) L.push(`#!b    ملاحظة: ${it.notes}`);
+        L.push(`#!bs ${it.name}\t${it.quantity}`);
+        if (it.notes) L.push(`#!bs   - ملاحظة: ${it.notes}`);
         if (idx < groupItems.length - 1) L.push("[hr]");
       });
       L.push("[hr]");
