@@ -772,6 +772,7 @@ pub fn create_order(conn: &mut Connection, order: &NewOrder) -> DbResult<OrderRe
         created_at,
         payment_method: order.payment_method.clone(),
         low_stock,
+        updated_shift: None,
     })
 }
 
@@ -826,6 +827,7 @@ pub fn preview_order(conn: &Connection, order: &NewOrder) -> DbResult<OrderResul
         created_at: Utc::now().to_rfc3339(),
         payment_method: order.payment_method.clone(),
         low_stock: Vec::new(),
+        updated_shift: None,
     })
 }
 
@@ -904,6 +906,72 @@ pub fn get_current_shift(conn: &Connection) -> DbResult<Option<serde_json::Value
         )
         .optional()?;
     Ok(payload.and_then(|p| serde_json::from_str(&p).ok()))
+}
+
+/// Record a finalized Captain takeaway sale directly into the open shift's
+/// aggregate in SQLite, keeping the drawer, sales totals, kitchen/bar totals,
+/// and sold items 100% consistent even if the cashier UI was closed or reloading.
+pub fn record_shift_captain_takeaway(
+    conn: &Connection,
+    order: &OrderResult,
+    is_cash: bool,
+) -> DbResult<Option<serde_json::Value>> {
+    let current = match get_current_shift(conn)? {
+        Some(s) => s,
+        None => return Ok(None),
+    };
+
+    let mut shift = current;
+
+    let total = order.total;
+    let old_cap = shift.get("captainTakeaway").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let old_card = shift.get("totalSalesCard").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let old_cap_card = shift.get("captainTakeawayCard").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let old_kitchen = shift.get("kitchenSales").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let old_bar = shift.get("barSales").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let old_count = shift.get("salesCount").and_then(|v| v.as_i64()).unwrap_or(0);
+
+    let mut add_kitchen = 0.0;
+    let mut add_bar = 0.0;
+    let mut new_sold_items = Vec::new();
+
+    for it in &order.items {
+        let dest = if it.destination.trim().is_empty() { "kitchen" } else { &it.destination };
+        let line_total = it.price * it.quantity as f64;
+        if dest == "bar" {
+            add_bar += line_total;
+        } else {
+            add_kitchen += line_total;
+        }
+        new_sold_items.push(serde_json::json!({
+            "productId": it.product_id,
+            "productName": it.product_name,
+            "quantity": it.quantity,
+            "price": it.price,
+            "destination": dest,
+        }));
+    }
+
+    if is_cash {
+        shift["captainTakeaway"] = serde_json::json!(old_cap + total);
+    } else {
+        shift["totalSalesCard"] = serde_json::json!(old_card + total);
+        shift["captainTakeawayCard"] = serde_json::json!(old_cap_card + total);
+    }
+
+    shift["kitchenSales"] = serde_json::json!(old_kitchen + add_kitchen);
+    shift["barSales"] = serde_json::json!(old_bar + add_bar);
+    shift["salesCount"] = serde_json::json!(old_count + 1);
+
+    let mut existing_sold = shift.get("soldItems")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    existing_sold.extend(new_sold_items);
+    shift["soldItems"] = serde_json::json!(existing_sold);
+
+    save_shift(conn, &shift)?;
+    Ok(Some(shift))
 }
 
 /// All closed shifts, most recently closed first.

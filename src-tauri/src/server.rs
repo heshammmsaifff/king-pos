@@ -111,12 +111,19 @@ async fn create_order(
             .unwrap_or_else(|| "nu".to_string());
 
         let (result, receipt_text) = if is_takeaway {
-            // Attribute the sale to the currently open cashier shift (if any) so
-            // it shows up in shift reports.
-            payload.shift_id = db::get_current_shift(&conn)
-                .ok()
-                .flatten()
-                .and_then(|s| s.get("id").and_then(|v| v.as_str()).map(|x| x.to_string()));
+            // Require an active open cashier shift for takeaway orders to ensure
+            // drawer accounting and shift totals remain 100% accurate.
+            let cur_shift = db::get_current_shift(&conn).map_err(err)?;
+            let shift_id = match cur_shift.and_then(|s| s.get("id").and_then(|v| v.as_str()).map(|x| x.to_string())) {
+                Some(id) => id,
+                None => {
+                    return Err((
+                        StatusCode::BAD_REQUEST,
+                        "لا يمكن تسجيل تيك أواي حالياً: لا توجد وردية كاشير مفتوحة. يرجى فتح الوردية أولاً.".to_string(),
+                    ));
+                }
+            };
+            payload.shift_id = Some(shift_id);
             payload.paid = true;
             // Default the payment method to cash if the captain didn't pick one.
             if payload.payment_method.as_deref().unwrap_or("").is_empty() {
@@ -132,7 +139,11 @@ async fn create_order(
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(14.0);
 
-            let result = db::create_order(&mut conn, &payload).map_err(err)?;
+            let mut result = db::create_order(&mut conn, &payload).map_err(err)?;
+            let is_cash = payload.payment_method.as_deref().unwrap_or("cash") == "cash";
+            let updated_shift = db::record_shift_captain_takeaway(&conn, &result, is_cash).map_err(err)?;
+            result.updated_shift = updated_shift;
+
             let text = build_takeaway_receipt(&result, &payload, tax_enabled, tax_rate);
             (result, Some(text))
         } else {
@@ -363,11 +374,16 @@ fn format_dest_ticket(
     let _ = restaurant; // header already includes the destination label
     let title = if dest == "bar" { "البار" } else { "المطبخ" };
     let datetime = chrono::Local::now().format("%Y/%m/%d %I:%M %P").to_string();
-    // Compact Arabic prep ticket (image renderer markup): small + tight so a
-    // ticket with many items stays short, with a boxed table number.
+    let is_cancellation = header.contains("إلغاء");
     let mut out = String::from("#!compact\n#!doc:rtl\n");
-    out.push_str(&format!("#!h {}\n", title));
-    out.push_str(&format!("#!b {}\n", header));
+    if is_cancellation {
+        out.push_str("[black_bar]\n");
+        out.push_str(&format!("#!h {}\n", title));
+        out.push_str("#!hx *** بون إلغاء ***\n");
+    } else {
+        out.push_str(&format!("#!h {}\n", title));
+        out.push_str(&format!("#!b {}\n", header));
+    }
     out.push_str(&format!("#!c {}\n", datetime));
     if order_number > 0 {
         out.push_str(&format!("#!c طلب #{}\n", order_number));

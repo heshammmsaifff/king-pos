@@ -205,6 +205,8 @@ fn parse_style(line: &str) -> (Style, String) {
 enum Kind {
     Blank,
     Rule,
+    /// Solid black bar across ticket width (used for cancellation tickets)
+    BlackBar,
     /// The bundled brand logo, drawn centered.
     Image,
     Text(String),
@@ -216,6 +218,9 @@ fn classify(raw: &str) -> (Style, Kind) {
     let t = body.trim();
     if t.is_empty() {
         return (st, Kind::Blank);
+    }
+    if t == "[black_bar]" || t == "[cancel_bar]" {
+        return (st, Kind::BlackBar);
     }
     if t == "[logo]" {
         return (st, Kind::Image);
@@ -279,6 +284,7 @@ pub fn render_receipt(content: &str) -> (usize, usize, Vec<u8>) {
         match k {
             Kind::Blank => base_lh * 0.5,
             Kind::Image => logo_h + 12.0,
+            Kind::BlackBar => 38.0,
             _ if st.boxed => base_px * st.scale * 1.15 + BOX_VPAD * 2.0,
             _ => base_lh * st.scale,
         }
@@ -296,6 +302,17 @@ pub fn render_receipt(content: &str) -> (usize, usize, Vec<u8>) {
         let baseline = if st.boxed { y + BOX_VPAD + px * 0.85 } else { y + px * 0.82 };
         match kind {
             Kind::Blank => {}
+            Kind::BlackBar => {
+                let bar_h = 30.0;
+                let y_start = (y + (lh - bar_h) * 0.5).max(0.0) as i32;
+                let y_end = y_start + bar_h as i32;
+                // Full width of the receipt so cancellation is immediately unmistakable
+                for ry in y_start..y_end {
+                    for rx in 0..(WIDTH as i32) {
+                        canvas.blend(rx, ry, 255);
+                    }
+                }
+            }
             Kind::Image => {
                 let (lw, lh_px, ink) = logo();
                 if *lw > 0 && *lh_px > 0 {

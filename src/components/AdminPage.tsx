@@ -598,11 +598,23 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     }
     const totalExp = sh.totalExpenses || 0;
     const cap = sh.captainTakeaway || 0;
+    const capCard = sh.captainTakeawayCard || 0;
     const cashCombined = (sh.totalSalesCash || 0) + cap;
     const expected = (sh.openingCash || 0) + cashCombined - totalExp;
     const salesTotal = (sh.totalSalesCash || 0) + (sh.totalSalesCard || 0) + cap;
     const diff = sh.difference !== undefined ? sh.difference : (sh.actualCash || 0) - expected;
     const diffText = diff === 0 ? "متطابق" : diff < 0 ? `عجز (${diff.toFixed(2)} ج.م)` : `زيادة (+${diff.toFixed(2)} ج.م)`;
+
+    let kitchenSales = sh.kitchenSales || 0;
+    let barSales = sh.barSales || 0;
+    if (kitchenSales === 0 && barSales === 0 && Array.isArray(sh.soldItems) && sh.soldItems.length > 0) {
+      sh.soldItems.forEach((it: any) => {
+        const dest = it.destination || products?.find((p) => p.id === it.productId)?.destination || "kitchen";
+        const amt = (Number(it.price) || 0) * (Number(it.quantity) || 1);
+        if (dest === "bar") barSales += amt;
+        else kitchenSales += amt;
+      });
+    }
 
     const content = `
 ==========================================
@@ -616,7 +628,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 ------------------------------------------
 مبلغ فتح الدرج  : ${(sh.openingCash || 0).toFixed(2)} ج.م
 مبيعات كاش (كاشير): ${(sh.totalSalesCash || 0).toFixed(2)} ج.م
-${cap > 0 ? `تيك أواي كابتن : ${cap.toFixed(2)} ج.م\nإجمالي الكاش   : ${cashCombined.toFixed(2)} ج.م\n` : ""}مبيعات فيزا    : ${(sh.totalSalesCard || 0).toFixed(2)} ج.م
+${cap > 0 ? `تيك أواي كابتن (نقدي): ${cap.toFixed(2)} ج.م\nإجمالي الكاش       : ${cashCombined.toFixed(2)} ج.م\n` : ""}مبيعات فيزا/إلكتروني: ${(sh.totalSalesCard || 0).toFixed(2)} ج.م
+${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.م\n` : ""}مبيعات المطبخ    : ${kitchenSales.toFixed(2)} ج.م
+مبيعات البار     : ${barSales.toFixed(2)} ج.م
 مجموع المبيعات  : ${salesTotal.toFixed(2)} ج.م
 عدد الفواتير    : ${sh.salesCount || 0}
 إجمالي المصروفات: ${totalExp.toFixed(2)} ج.م

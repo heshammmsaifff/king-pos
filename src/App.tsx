@@ -23,14 +23,14 @@ import { InventoryModal } from "./components/InventoryModal";
 import { AdminPage } from "./components/AdminPage";
 import { Product, Category } from "./data/products";
 import { Ingredient } from "./data/inventory";
-import toast, { Toaster } from "react-hot-toast";
+import toast, { Toaster, ToastBar } from "react-hot-toast";
 import Swal from "sweetalert2";
 import "./App.css";
 
 type PendingAction =
   | { type: "update_quantity"; productId: string; delta: number }
   | { type: "remove_item"; productId: string }
-  | { type: "clear_cart" }
+  | { type: "clear_cart"; reason?: string }
   | { type: "open_admin" };
 
 interface ShiftProductItem {
@@ -38,6 +38,7 @@ interface ShiftProductItem {
   productName: string;
   quantity: number;
   price: number;
+  destination?: string;
 }
 
 interface ExpenseItem {
@@ -62,6 +63,8 @@ interface Shift {
   /** Captain takeaway sales (finalized on the server), tracked separately but
    *  counted as cash in the expected drawer. */
   captainTakeaway?: number;
+  /** Captain takeaway electronic sales (visa/instapay/vodafone) finalized on the server. */
+  captainTakeawayCard?: number;
   salesCount: number;
   actualCash?: number;
   difference?: number;
@@ -69,6 +72,100 @@ interface Shift {
   expenses?: ExpenseItem[];
   totalExpenses?: number;
   soldItems?: ShiftProductItem[];
+  kitchenSales?: number;
+  barSales?: number;
+}
+
+/** Compute kitchen and bar sales from a shift with fallbacks to soldItems */
+function getShiftKitchenBar(sh: Shift, allProducts?: Product[]): { kitchen: number; bar: number } {
+  let kitchen = sh.kitchenSales || 0;
+  let bar = sh.barSales || 0;
+
+  if (kitchen === 0 && bar === 0 && Array.isArray(sh.soldItems) && sh.soldItems.length > 0) {
+    let k = 0;
+    let b = 0;
+    sh.soldItems.forEach((it) => {
+      const dest =
+        it.destination ||
+        allProducts?.find((p) => p.id === it.productId)?.destination ||
+        "kitchen";
+      const total = (Number(it.price) || 0) * (Number(it.quantity) || 1);
+      if (dest === "bar") b += total;
+      else k += total;
+    });
+    return { kitchen: k, bar: b };
+  }
+  return { kitchen, bar };
+}
+
+/** Unified Toast component with quick 2.5s auto-dismiss & custom X close button */
+function AppToaster() {
+  return (
+    <Toaster
+      position="top-center"
+      reverseOrder={false}
+      toastOptions={{
+        duration: 2500, // Disappears fast after 2.5 seconds
+        style: {
+          padding: "10px 14px",
+          borderRadius: "8px",
+          background: "#1e293b",
+          color: "#fff",
+          fontSize: "0.92rem",
+          boxShadow: "0 10px 25px -5px rgba(0, 0, 0, 0.4)",
+        },
+      }}
+    >
+      {(t) => (
+        <ToastBar toast={t}>
+          {({ icon, message }) => (
+            <div style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%" }}>
+              {icon}
+              <div style={{ flex: 1, textAlign: "right" }}>{message}</div>
+              {t.type !== "loading" && t.duration !== Infinity && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toast.dismiss(t.id);
+                  }}
+                  style={{
+                    background: "rgba(255, 255, 255, 0.1)",
+                    border: "none",
+                    borderRadius: "50%",
+                    width: "22px",
+                    height: "22px",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    color: "#cbd5e1",
+                    cursor: "pointer",
+                    fontSize: "12px",
+                    fontWeight: "bold",
+                    lineHeight: 1,
+                    padding: 0,
+                    marginRight: "4px",
+                    transition: "all 0.15s ease",
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.background = "rgba(239, 68, 68, 0.25)";
+                    e.currentTarget.style.color = "#ef4444";
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = "rgba(255, 255, 255, 0.1)";
+                    e.currentTarget.style.color = "#cbd5e1";
+                  }}
+                  title="إغلاق الإشعار"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+          )}
+        </ToastBar>
+      )}
+    </Toaster>
+  );
 }
 
 function CashierLogin({ cashiers, onLogin }: { cashiers: any[], onLogin: (user: string, pass: string) => void }) {
@@ -214,18 +311,23 @@ function OpenShiftView({
 
 function CloseShiftModal({
   shift,
+  products,
   onClose,
   onConfirm,
 }: {
   shift: Shift;
+  products?: Product[];
   onClose: () => void;
   onConfirm: (actualCash: number) => void;
 }) {
   const [actualCashInput, setActualCashInput] = useState<string>("");
   const totalExp = shift.totalExpenses || 0;
   const cap = shift.captainTakeaway || 0;
+  const capCard = shift.captainTakeawayCard || 0;
   const cashCombined = shift.totalSalesCash + cap;
   const expectedCash = shift.openingCash + cashCombined - totalExp;
+  const totalSales = shift.totalSalesCash + shift.totalSalesCard + cap;
+  const { kitchen: kitchenSales, bar: barSales } = getShiftKitchenBar(shift, products);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -280,8 +382,26 @@ function CloseShiftModal({
                 </>
               )}
               <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "var(--accent-color)" }}>
-                <span>مبيعات بطاقة (فيزا):</span>
+                <span>مبيعات بطاقة (فيزا / إلكتروني):</span>
                 <span>+{shift.totalSalesCard.toFixed(2)} ج.م</span>
+              </div>
+              {capCard > 0 && (
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "#a855f7", fontSize: "0.85rem", paddingRight: "8px" }}>
+                  <span>منها تيك أواي كابتن (إلكتروني):</span>
+                  <span>+{capCard.toFixed(2)} ج.م</span>
+                </div>
+              )}
+              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "#fb923c" }}>
+                <span>مبيعات المطبخ:</span>
+                <strong>+{kitchenSales.toFixed(2)} ج.م</strong>
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "#38bdf8" }}>
+                <span>مبيعات البار:</span>
+                <strong>+{barSales.toFixed(2)} ج.م</strong>
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", fontWeight: "bold" }}>
+                <span>إجمالي المبيعات:</span>
+                <span>{totalSales.toFixed(2)} ج.م</span>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "var(--danger-color)" }}>
                 <span>إجمالي المصروفات:</span>
@@ -324,16 +444,20 @@ function CloseShiftModal({
 
 function ShiftStatusModal({
   shift,
+  products,
   onClose,
 }: {
   shift: Shift;
+  products?: Product[];
   onClose: () => void;
 }) {
   const totalExp = shift.totalExpenses || 0;
   const cap = shift.captainTakeaway || 0;
+  const capCard = shift.captainTakeawayCard || 0;
   const cashCombined = shift.totalSalesCash + cap;
   const expectedCash = shift.openingCash + cashCombined - totalExp;
   const totalSales = shift.totalSalesCash + shift.totalSalesCard + cap;
+  const { kitchen: kitchenSales, bar: barSales } = getShiftKitchenBar(shift, products);
 
   return (
     <div className="modal-overlay" style={{ zIndex: 999 }} onClick={onClose}>
@@ -346,7 +470,7 @@ function ShiftStatusModal({
           <div style={{ backgroundColor: "var(--bg-primary)", padding: "15px", borderRadius: "var(--radius-md)", fontSize: "0.95rem" }}>
             <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "10px" }}>
               <span>رقم الوردية:</span>
-              <strong>{shift.seq ?? shift.id.replace("shift_", "")}</strong>
+              <strong>#{shift.seq ?? shift.id.replace("shift_", "")}</strong>
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "10px" }}>
               <span>الكاشير الحالي:</span>
@@ -382,8 +506,22 @@ function ShiftStatusModal({
               </>
             )}
             <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "#38bdf8" }}>
-              <span>مبيعات بطاقة (فيزا):</span>
+              <span>مبيعات بطاقة (فيزا / إلكتروني):</span>
               <span>+{shift.totalSalesCard.toFixed(2)} ج.م</span>
+            </div>
+            {capCard > 0 && (
+              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "#a855f7", fontSize: "0.85rem", paddingRight: "8px" }}>
+                <span>منها تيك أواي كابتن (إلكتروني):</span>
+                <span>+{capCard.toFixed(2)} ج.م</span>
+              </div>
+            )}
+            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "#fb923c" }}>
+              <span>مبيعات المطبخ:</span>
+              <strong>{kitchenSales.toFixed(2)} ج.م</strong>
+            </div>
+            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "#38bdf8" }}>
+              <span>مبيعات البار:</span>
+              <strong>{barSales.toFixed(2)} ج.م</strong>
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", fontWeight: "bold" }}>
               <span>إجمالي المبيعات:</span>
@@ -404,6 +542,123 @@ function ShiftStatusModal({
             إغلاق النافذة
           </button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+function CancelOrderModal({
+  onClose,
+  onConfirm,
+  tableName,
+  itemsCount,
+}: {
+  onClose: () => void;
+  onConfirm: (reason: string) => void;
+  tableName?: string;
+  itemsCount: number;
+}) {
+  const [reason, setReason] = useState("");
+  const presets = [
+    "طلب العميل الإلغاء",
+    "تسجيل بالخطأ",
+    "تأخر تحضير الطلب",
+    "تغيير الطاولة",
+    "مغادرة العميل",
+  ];
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = reason.trim();
+    if (!trimmed) {
+      toast.error("يرجى كتابة سبب الإلغاء للمتابعة.");
+      return;
+    }
+    onConfirm(trimmed);
+  };
+
+  return (
+    <div className="modal-overlay" style={{ zIndex: 1000 }} onClick={onClose}>
+      <div className="modal-content" style={{ maxWidth: "440px" }} onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header" style={{ backgroundColor: "var(--bg-tertiary)" }}>
+          <h3 className="modal-title" style={{ color: "var(--danger-color)", display: "flex", alignItems: "center", gap: "8px" }}>
+            <span>⚠️</span>
+            <span>إلغاء الطلب {tableName ? `(${tableName})` : ""}</span>
+          </h3>
+          <button className="modal-close" onClick={onClose}>×</button>
+        </div>
+        <form onSubmit={handleSubmit}>
+          <div className="modal-body" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+            <div style={{ backgroundColor: "rgba(239, 68, 68, 0.1)", border: "1px solid rgba(239, 68, 68, 0.25)", borderRadius: "8px", padding: "10px 12px", fontSize: "0.85rem", color: "#fca5a5" }}>
+              سيتم تفريغ الفاتورة ({itemsCount} صنف) وإرسال <strong>بون إلغاء رسمي</strong> للمطبخ والبار وتسجيل العملية في سجل المحذوفات.
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+              <label style={{ fontSize: "0.88rem", fontWeight: "bold" }}>
+                سبب الإلغاء <span style={{ color: "var(--danger-color)" }}>*</span>:
+              </label>
+              <textarea
+                rows={3}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="اكتب سبب الإلغاء بالتفصيل..."
+                autoFocus
+                required
+                style={{
+                  width: "100%",
+                  padding: "10px",
+                  borderRadius: "8px",
+                  border: "1px solid var(--border-color)",
+                  backgroundColor: "var(--bg-tertiary)",
+                  color: "var(--text-primary)",
+                  fontSize: "0.95rem",
+                  resize: "none"
+                }}
+              />
+            </div>
+
+            <div>
+              <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)", display: "block", marginBottom: "6px" }}>
+                أسباب سريعة:
+              </span>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                {presets.map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setReason(p)}
+                    style={{
+                      padding: "4px 10px",
+                      borderRadius: "6px",
+                      border: "1px solid var(--border-color)",
+                      backgroundColor: reason === p ? "var(--accent-color)" : "var(--bg-tertiary)",
+                      color: reason === p ? "white" : "var(--text-primary)",
+                      fontSize: "0.78rem",
+                      cursor: "pointer",
+                      transition: "all 0.15s"
+                    }}
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="modal-footer">
+            <button type="button" className="btn-secondary" onClick={onClose}>
+              تراجع
+            </button>
+            <button
+              type="submit"
+              className="btn-primary"
+              style={{ backgroundColor: "var(--danger-color)" }}
+              disabled={!reason.trim()}
+            >
+              تأكيد إلغاء الطلب
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   );
@@ -558,6 +813,7 @@ function App() {
   const [showTableSelectModal, setShowTableSelectModal] = useState<boolean>(false);
   const [showTransferModal, setShowTransferModal] = useState<boolean>(false);
   const [showInventoryModal, setShowInventoryModal] = useState<boolean>(false);
+  const [showCancelOrderModal, setShowCancelOrderModal] = useState<boolean>(false);
   
   // Dynamic system configurations state
   const [taxEnabled, setTaxEnabled] = useState<boolean>(true);
@@ -757,38 +1013,22 @@ function App() {
           ? spacesRef.current.find((s) => s.id === tableId)?.name || tableId
           : null;
         playNotification(false);
-        // A captain takeaway (no table) is finalized + printed server-side. Add
-        // it to the open shift as a SEPARATE captain-takeaway bucket (counted as
-        // cash in the expected drawer), and confirm it.
+        // A captain takeaway (no table) is finalized + printed server-side.
+        // The server atomically records it into the open shift in SQLite and
+        // sends back the updated shift aggregate.
         if (!tableId) {
           toast.success(`تم تسجيل وطباعة تيك أواي من الكابتن (${api.paymentMethodLabel(o.payment_method)}) — #${o.order_number}`, { duration: 6000 });
-          const sh = currentShiftRef.current;
-          if (sh) {
-            const total = Number(o.total || 0);
-            // Cash captain takeaway hits the drawer (its own bucket); an
-            // electronic one (visa/instapay/vodafone) goes to card sales instead.
-            const isCash = (o.payment_method || "cash") === "cash";
-            const soldItems = Array.isArray(o.items)
-              ? o.items.map((it: any) => ({
-                  productId: it.product_id,
-                  productName: it.product_name,
-                  quantity: it.quantity,
-                  price: it.price,
-                }))
-              : [];
-            const updated: Shift = {
-              ...sh,
-              captainTakeaway: (sh.captainTakeaway || 0) + (isCash ? total : 0),
-              totalSalesCard: sh.totalSalesCard + (isCash ? 0 : total),
-              salesCount: sh.salesCount + 1,
-              soldItems: [...(sh.soldItems || []), ...soldItems],
-            };
-            // Update the ref synchronously too, so a second takeaway arriving in
-            // the same tick (before React re-renders) accumulates instead of
-            // overwriting the first.
-            currentShiftRef.current = updated;
-            setCurrentShift(updated);
-            api.saveShift(updated).catch((e) => console.error("Error saving shift after captain takeaway:", e));
+          if (o.updated_shift) {
+            currentShiftRef.current = o.updated_shift;
+            setCurrentShift(o.updated_shift);
+          } else {
+            // Fallback: sync directly from SQLite
+            api.getCurrentShift<Shift>().then((fresh) => {
+              if (fresh) {
+                currentShiftRef.current = fresh;
+                setCurrentShift(fresh);
+              }
+            }).catch((e) => console.error("Error refreshing shift after captain takeaway:", e));
           }
           return;
         }
@@ -1008,11 +1248,14 @@ function App() {
       totalSalesCash: 0,
       totalSalesCard: 0,
       captainTakeaway: 0,
+      captainTakeawayCard: 0,
       salesCount: 0,
       status: "open",
       expenses: [],
       totalExpenses: 0,
-      soldItems: []
+      soldItems: [],
+      kitchenSales: 0,
+      barSales: 0,
     };
 
     setCurrentShift(newShift);
@@ -1148,8 +1391,10 @@ function App() {
       toast.error("تعذّر حفظ الوردية المغلقة في قاعدة البيانات.");
     });
 
+    const capCard = closedShift.captainTakeawayCard || 0;
     const salesTotal = closedShift.totalSalesCash + closedShift.totalSalesCard + cap;
     const diffText = closedShift.difference === 0 ? "متطابق" : closedShift.difference! < 0 ? `عجز (${closedShift.difference} ج.م)` : `زيادة (+${closedShift.difference} ج.م)`;
+    const { kitchen: closedKitchenSales, bar: closedBarSales } = getShiftKitchenBar(closedShift, productsRef.current);
 
     let printText = `
 ==========================================
@@ -1163,7 +1408,9 @@ function App() {
 ------------------------------------------
 مبلغ فتح الدرج  : ${closedShift.openingCash.toFixed(2)} ج.م
 مبيعات كاش (كاشير): ${closedShift.totalSalesCash.toFixed(2)} ج.م
-${cap > 0 ? `تيك أواي كابتن : ${cap.toFixed(2)} ج.م\nإجمالي الكاش   : ${cashCombined.toFixed(2)} ج.م\n` : ""}مبيعات فيزا    : ${closedShift.totalSalesCard.toFixed(2)} ج.م
+${cap > 0 ? `تيك أواي كابتن (نقدي): ${cap.toFixed(2)} ج.م\nإجمالي الكاش       : ${cashCombined.toFixed(2)} ج.م\n` : ""}مبيعات فيزا/إلكتروني: ${closedShift.totalSalesCard.toFixed(2)} ج.م
+${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.م\n` : ""}مبيعات المطبخ    : ${closedKitchenSales.toFixed(2)} ج.م
+مبيعات البار     : ${closedBarSales.toFixed(2)} ج.م
 مجموع المبيعات  : ${salesTotal.toFixed(2)} ج.م
 عدد الفواتير    : ${closedShift.salesCount}
 إجمالي المصروفات: ${totalExp.toFixed(2)} - ج.م
@@ -1619,7 +1866,7 @@ ${cap > 0 ? `تيك أواي كابتن : ${cap.toFixed(2)} ج.م\nإجمالي 
     );
   };
 
-  const executeClearCart = () => {
+  const executeClearCart = (cancelReason?: string) => {
     // Print cancellation for all currently saved items
     const cancelledItemsToPrint: any[] = [];
     savedItems.forEach((savedItem) => {
@@ -1647,11 +1894,19 @@ ${cap > 0 ? `تيك أواي كابتن : ${cap.toFixed(2)} ج.م\nإجمالي 
           notes: si.notes || "",
           destination: (si.product.destination || "kitchen") as "bar" | "kitchen",
         }));
-      if (prep.length > 0) printPrepTickets(prep, currentTable, "إلغاء أصناف");
+      if (prep.length > 0) printPrepTickets(prep, currentTable, "إلغاء أصناف", cancelReason);
       toast.success("تم تفريغ الفاتورة وإرسال بونات إلغاء الأصناف للمطبخ/البار!");
     } else {
       toast.success("تم تفريغ الفاتورة بنجاح.");
     }
+
+    // Log deletion for the cancelled order with its reason
+    logDeletion(
+      currentTable || "تيك اواي",
+      "إلغاء أوردر",
+      "كامل الطلب",
+      `سبب الإلغاء: ${cancelReason || "غير محدد"} — عدد الأصناف: ${cartItems.length}`
+    );
 
     // Log deletion for each saved item
     cartItems.forEach((item) => {
@@ -1661,7 +1916,7 @@ ${cap > 0 ? `تيك أواي كابتن : ${cap.toFixed(2)} ج.م\nإجمالي 
           currentTable || "تيك اواي",
           "حذف صنف",
           item.product.name,
-          `تفريغ الفاتورة وحذف الصنف المسجل منه (${savedQty}) حبة`
+          `إلغاء الطلب (${cancelReason || "غير محدد"}) - الصنف المسجل منه (${savedQty}) حبة`
         );
       }
     });
@@ -1726,29 +1981,23 @@ ${cap > 0 ? `تيك أواي كابتن : ${cap.toFixed(2)} ج.م\nإجمالي 
     }
   };
 
-  // Clear current cart state (Intercept with PIN if containing saved items and PIN protection is enabled)
+  // Clear / Cancel current order (Prompts for mandatory cancellation reason)
   const handleClearCart = () => {
+    if (cartItems.length === 0) return;
+    setShowCancelOrderModal(true);
+  };
+
+  const handleConfirmCancelOrder = (reason: string) => {
+    setShowCancelOrderModal(false);
     const hasSavedItems = cartItems.some((item) =>
       savedItems.some((si) => si.product.id === item.product.id && si.quantity > 0)
     );
 
-    if (hasSavedItems) {
-      // Clearing a ticket that has confirmed items is a supervisor action.
-      if (pinProtectionEnabled) {
-        setPendingAction({ type: "clear_cart" });
-        setShowPinModal(true);
-      } else {
-        executeClearCart();
-      }
+    if (hasSavedItems && pinProtectionEnabled) {
+      setPendingAction({ type: "clear_cart", reason });
+      setShowPinModal(true);
     } else {
-      setCartItems([]);
-      setSavedItems([]);
-      if (currentTable) {
-        const updatedTableOrders = { ...tableOrders };
-        delete updatedTableOrders[currentTable];
-        setTableOrders(updatedTableOrders);
-        localStorage.setItem("table_orders", JSON.stringify(updatedTableOrders));
-      }
+      executeClearCart(reason);
     }
   };
 
@@ -1768,7 +2017,7 @@ ${cap > 0 ? `تيك أواي كابتن : ${cap.toFixed(2)} ج.م\nإجمالي 
       executeRemoveItem(productId, savedQty);
 
     } else if (pendingAction.type === "clear_cart") {
-      executeClearCart();
+      executeClearCart(pendingAction.reason);
 
     } else if (pendingAction.type === "open_admin") {
       setCurrentView("admin");
@@ -1802,21 +2051,31 @@ ${cap > 0 ? `تيك أواي كابتن : ${cap.toFixed(2)} ج.م\nإجمالي 
       { dest: "bar", label: "البار", printer: (barPrinterName || printerName).trim() },
       { dest: "kitchen", label: "المطبخ", printer: (kitchenPrinterName || printerName).trim() },
     ];
+    const isCancellation = headerLabel.includes("إلغاء");
+
     groups.forEach((g) => {
       const groupItems = items.filter((it) => (it.destination || "kitchen") === g.dest);
       if (groupItems.length === 0 || !g.printer) return;
-      // Compact Arabic prep ticket (markup understood by the image renderer):
-      // smaller/tight so a ticket with many items stays short, with the table
-      // number boxed for emphasis and a date/time line.
+
       const L: string[] = [
         "#!compact",
         "#!doc:rtl",
-        `#!h ${g.label}`,
-        `#!b ${headerLabel}`,
-        `#!c ${formatDateTime12(new Date())}`,
-        spaceName ? `#!hx ${spaceName}` : "#!c تيك أواي",
       ];
-      if (generalNote) L.push(`#!bs ملاحظة عامة: ${generalNote}`);
+      if (isCancellation) {
+        L.push("[black_bar]");
+        L.push(`#!h ${g.label}`);
+        L.push("#!hx *** بون إلغاء ***");
+      } else {
+        L.push(`#!h ${g.label}`);
+        L.push(`#!b ${headerLabel}`);
+      }
+      L.push(`#!c ${formatDateTime12(new Date())}`);
+      L.push(spaceName ? `#!hx ${spaceName}` : "#!c تيك أواي");
+      if (isCancellation && generalNote) {
+        L.push(`#!bs سبب الإلغاء: ${generalNote}`);
+      } else if (generalNote) {
+        L.push(`#!bs ملاحظة عامة: ${generalNote}`);
+      }
       L.push("[hr]", "#!bs الصنف\tالعدد", "[hr]");
       // Two BOLD larger columns: item name on the RIGHT, quantity on the LEFT (no ×).
       // A horizontal rule separates every item from the next.
@@ -1987,19 +2246,30 @@ ${cap > 0 ? `تيك أواي كابتن : ${cap.toFixed(2)} ج.م\nإجمالي 
     // Update current shift sales statistics
     if (currentShift) {
       const currentSoldItems = currentShift.soldItems || [];
-      const newSoldItems = cartItems.map(item => ({
-        productId: item.product.id,
-        productName: item.product.name,
-        quantity: item.quantity,
-        price: item.product.price,
-      }));
+      let saleKitchen = 0;
+      let saleBar = 0;
+      const newSoldItems: ShiftProductItem[] = cartItems.map((item) => {
+        const lineTotal = item.product.price * item.quantity;
+        const dest = (item.product.destination as string) || "kitchen";
+        if (dest === "bar") saleBar += lineTotal;
+        else saleKitchen += lineTotal;
+        return {
+          productId: item.product.id,
+          productName: item.product.name,
+          quantity: item.quantity,
+          price: item.product.price,
+          destination: dest,
+        };
+      });
 
-      const updatedShift = {
+      const updatedShift: Shift = {
         ...currentShift,
         totalSalesCash: currentShift.totalSalesCash + (method === "cash" ? total : 0),
         totalSalesCard: currentShift.totalSalesCard + (method !== "cash" ? total : 0),
+        kitchenSales: (currentShift.kitchenSales || 0) + saleKitchen,
+        barSales: (currentShift.barSales || 0) + saleBar,
         salesCount: currentShift.salesCount + 1,
-        soldItems: [...currentSoldItems, ...newSoldItems]
+        soldItems: [...currentSoldItems, ...newSoldItems],
       };
       setCurrentShift(updatedShift);
       api.saveShift(updatedShift).catch((e) => console.error("Error saving shift after sale:", e));
@@ -2145,7 +2415,7 @@ ${cap > 0 ? `تيك أواي كابتن : ${cap.toFixed(2)} ج.م\nإجمالي 
   if (!currentCashier) {
     return (
       <>
-        <Toaster position="top-center" reverseOrder={false} />
+        <AppToaster />
         <CashierLogin cashiers={cashiers} onLogin={handleLogin} />
       </>
     );
@@ -2156,7 +2426,7 @@ ${cap > 0 ? `تيك أواي كابتن : ${cap.toFixed(2)} ج.م\nإجمالي 
   if (!currentShift && currentView !== "admin") {
     return (
       <>
-        <Toaster position="top-center" reverseOrder={false} />
+        <AppToaster />
         <OpenShiftView
           cashierName={currentCashier.name}
           onOpen={handleOpenShift}
@@ -2193,7 +2463,7 @@ ${cap > 0 ? `تيك أواي كابتن : ${cap.toFixed(2)} ج.م\nإجمالي 
   if (currentView === "admin") {
     return (
       <>
-        <Toaster position="top-center" reverseOrder={false} />
+        <AppToaster />
         <AdminPage
           categories={categories}
           products={products}
@@ -2233,7 +2503,7 @@ ${cap > 0 ? `تيك أواي كابتن : ${cap.toFixed(2)} ج.م\nإجمالي 
 
   return (
     <div className="pos-container">
-      <Toaster position="top-center" reverseOrder={false} />
+      <AppToaster />
       {/* 1. Header Area */}
       <Header
         operatorName={currentCashier.name}
@@ -2399,8 +2669,19 @@ ${cap > 0 ? `تيك أواي كابتن : ${cap.toFixed(2)} ج.م\nإجمالي 
       {showCloseShiftModal && currentShift && (
         <CloseShiftModal
           shift={currentShift}
+          products={products}
           onClose={() => setShowCloseShiftModal(false)}
           onConfirm={handleConfirmCloseShift}
+        />
+      )}
+
+      {/* Cancel Order Modal (Required Reason) */}
+      {showCancelOrderModal && (
+        <CancelOrderModal
+          tableName={currentSpace ? currentSpace.name : (currentTable || undefined)}
+          itemsCount={cartItems.length}
+          onClose={() => setShowCancelOrderModal(false)}
+          onConfirm={handleConfirmCancelOrder}
         />
       )}
 
@@ -2416,6 +2697,7 @@ ${cap > 0 ? `تيك أواي كابتن : ${cap.toFixed(2)} ج.م\nإجمالي 
       {showShiftStatusModal && currentShift && (
         <ShiftStatusModal
           shift={currentShift}
+          products={products}
           onClose={() => setShowShiftStatusModal(false)}
         />
       )}

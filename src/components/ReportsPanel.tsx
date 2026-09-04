@@ -240,6 +240,8 @@ export const ReportsPanel: React.FC = () => {
         {summary && (
           <>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "12px" }}>
+              {stat(`مبيعات المطبخ (${destQty("kitchen")} صنف)`, `${money(destTotal("kitchen"))} ج.م`, "#fb923c")}
+              {stat(`مبيعات البار (${destQty("bar")} صنف)`, `${money(destTotal("bar"))} ج.م`, "#38bdf8")}
               {stat("إجمالي المبيعات", `${money(summary.total)} ج.م`, "var(--success-color)")}
               {stat("عدد الفواتير", `${summary.order_count}`)}
               {stat("متوسط الفاتورة", `${money(summary.avg)} ج.م`)}

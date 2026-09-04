@@ -180,4 +180,7 @@ pub struct OrderResult {
     pub payment_method: Option<String>,
     /// Names of raw materials that dropped to/under their alert threshold.
     pub low_stock: Vec<String>,
+    /// The updated shift aggregate if this was a takeaway order attributed to a shift.
+    #[serde(default)]
+    pub updated_shift: Option<serde_json::Value>,
 }
