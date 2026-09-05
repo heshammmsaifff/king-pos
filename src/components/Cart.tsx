@@ -32,6 +32,7 @@ interface CartProps {
   onShowTables: () => void;
   onTransfer?: () => void;
   onPrintCopy?: () => void;
+  onCancelRoomTime?: () => void;
 }
 
 export const Cart: React.FC<CartProps> = ({
@@ -57,6 +58,7 @@ export const Cart: React.FC<CartProps> = ({
   onShowTables,
   onTransfer,
   onPrintCopy,
+  onCancelRoomTime,
 }) => {
   const [editingNotesId, setEditingNotesId] = useState<string | null>(null);
   const [tempNotes, setTempNotes] = useState<string>("");
@@ -249,11 +251,32 @@ export const Cart: React.FC<CartProps> = ({
               </div>
             )}
             {isRoom && roomActive && (
-              <div className="summary-row" style={{ color: "#a855f7", fontWeight: "bold" }}>
+              <div className="summary-row" style={{ color: "#a855f7", fontWeight: "bold", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                 <span>
                   وقت اللعب ({elapsedLabel}){!roomRunning && " — موقوف"}:
                 </span>
-                <span>{roomTimeCharge.toFixed(2)} ج.م</span>
+                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                  <span>{roomTimeCharge.toFixed(2)} ج.م</span>
+                  {onCancelRoomTime && (
+                    <button
+                      type="button"
+                      onClick={onCancelRoomTime}
+                      title="إلغاء وتصفير وقت الغرفة تماماً"
+                      style={{
+                        background: "rgba(239, 68, 68, 0.15)",
+                        border: "1px solid var(--danger-color)",
+                        color: "var(--danger-color)",
+                        borderRadius: "4px",
+                        padding: "1px 6px",
+                        fontSize: "0.72rem",
+                        cursor: "pointer",
+                        fontWeight: "bold"
+                      }}
+                    >
+                      إلغاء الوقت
+                    </button>
+                  )}
+                </div>
               </div>
             )}
             <div className="summary-row total">
@@ -274,19 +297,19 @@ export const Cart: React.FC<CartProps> = ({
 
             {/* Secondary actions: small and below the main buttons so the check
                 items stay readable on a small cashier screen. */}
-            {(onPrintCopy || (currentTable && onTransfer && items.length > 0)) && (
+            {(onPrintCopy || (currentTable && onTransfer && (items.length > 0 || (isRoom && roomActive)))) && (
               <div className="cart-mini-actions">
                 {onPrintCopy && (
                   <button className="cart-mini-btn" onClick={onPrintCopy} title="طباعة نسخة من الفاتورة بدون تقفيل">
                     طباعة نسخة
                   </button>
                 )}
-                {currentTable && onTransfer && items.length > 0 && (
+                {currentTable && onTransfer && (items.length > 0 || (isRoom && roomActive)) && (
                   <button
                     className="cart-mini-btn"
                     onClick={onTransfer}
                     style={{ color: "#a855f7", borderColor: "#a855f7" }}
-                    title="نقل / دمج / تقسيم الطاولة"
+                    title="نقل / دمج / تقسيم الطاولة أو الغرفة"
                   >
                     نقل / دمج
                   </button>

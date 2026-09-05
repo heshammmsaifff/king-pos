@@ -22,6 +22,11 @@ interface PaymentModalProps {
   roomSeconds?: number;
   roomDefaultRate?: number;
   onClose: () => void;
+  onPrintCopyWithOverrides?: (
+    hourlyRateOverride: number | undefined,
+    roomSecondsOverride: number | undefined,
+    discountPercent: number
+  ) => void;
   onPaymentComplete: (
     method: PaymentMethod,
     amountReceived: number,
@@ -50,6 +55,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   roomSeconds = 0,
   roomDefaultRate = 0,
   onClose,
+  onPrintCopyWithOverrides,
   onPaymentComplete,
 }) => {
   const [method, setMethod] = useState<PaymentMethod>("cash");
@@ -185,266 +191,50 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               {sumRow("الإجمالي المطلوب:", `${effectiveTotal.toFixed(2)} ج.م`, "var(--success-color)", true)}
             </div>
 
-            {/* PlayStation room: modern, ergonomic controls for hourly rate & session time */}
-            {isRoomBill && (() => {
-              const actualH = Math.floor(roomSeconds / 3600);
-              const actualM = Math.floor((roomSeconds % 3600) / 60);
-              const curH = parseInt(hoursInput, 10) || 0;
-              const curM = parseInt(minutesInput, 10) || 0;
-              const isRateModified = parsedRate !== roomDefaultRate;
-              const isTimeModified = curH !== actualH || curM !== actualM;
-
-              return (
-                <div style={{
-                  backgroundColor: "var(--bg-primary)",
-                  border: "2px solid #a855f7",
-                  borderRadius: "12px",
-                  padding: "14px",
-                  margin: "12px 0",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: "12px",
-                  boxShadow: "0 4px 14px rgba(168, 85, 247, 0.12)"
-                }}>
-                  {/* Header: Room Name & Actual Time */}
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid rgba(168, 85, 247, 0.2)", paddingBottom: "8px" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                      <span style={{ fontSize: "1.15rem" }}>🎮</span>
-                      <strong style={{ fontSize: "0.95rem", color: "#c084fc" }}>حساب وقت الغرفة ({roomName})</strong>
-                    </div>
-                    <div style={{ fontSize: "0.82rem", color: "var(--text-secondary)", direction: "ltr" }}>
-                      الفعلي: <strong style={{ color: "var(--text-primary)" }}>{actualH}س {actualM}د</strong>
-                    </div>
-                  </div>
-
-                  {/* 1. Hourly Rate Control */}
-                  <div>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
-                      <label style={{ fontSize: "0.85rem", fontWeight: "bold", color: "var(--text-primary)" }}>سعر الساعة:</label>
-                      {isRateModified && (
-                        <button
-                          type="button"
-                          onClick={() => setRateInput(String(roomDefaultRate))}
-                          style={{
-                            background: "none",
-                            border: "none",
-                            color: "#c084fc",
-                            fontSize: "0.78rem",
-                            textDecoration: "underline",
-                            cursor: "pointer",
-                            padding: 0
-                          }}
-                        >
-                          استعادة الافتراضي ({roomDefaultRate} ج.م)
-                        </button>
-                      )}
-                    </div>
-                    <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                      <button
-                        type="button"
-                        onClick={() => setRateInput(String(Math.max(0, (parseFloat(rateInput) || 0) - 10)))}
-                        className="btn-secondary"
-                        style={{ padding: "6px 10px", fontSize: "0.85rem", fontWeight: "bold", minWidth: "42px" }}
-                        title="إنقاص 10 ج.م"
-                      >
-                        -10
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setRateInput(String(Math.max(0, (parseFloat(rateInput) || 0) - 5)))}
-                        className="btn-secondary"
-                        style={{ padding: "6px 10px", fontSize: "0.85rem", fontWeight: "bold", minWidth: "38px" }}
-                        title="إنقاص 5 ج.م"
-                      >
-                        -5
-                      </button>
-                      <div style={{ flex: 1 }}>
-                        <input
-                          type="number"
-                          step="1"
-                          min="0"
-                          value={rateInput}
-                          onChange={(e) => setRateInput(e.target.value)}
-                          style={{
-                            width: "100%",
-                            padding: "8px 10px",
-                            textAlign: "center",
-                            borderRadius: "8px",
-                            border: "1px solid var(--border-color)",
-                            backgroundColor: "var(--bg-tertiary)",
-                            color: "var(--text-primary)",
-                            fontSize: "1.1rem",
-                            fontWeight: "bold"
-                          }}
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setRateInput(String((parseFloat(rateInput) || 0) + 5))}
-                        className="btn-secondary"
-                        style={{ padding: "6px 10px", fontSize: "0.85rem", fontWeight: "bold", minWidth: "38px" }}
-                        title="زيادة 5 ج.م"
-                      >
-                        +5
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setRateInput(String((parseFloat(rateInput) || 0) + 10))}
-                        className="btn-secondary"
-                        style={{ padding: "6px 10px", fontSize: "0.85rem", fontWeight: "bold", minWidth: "42px" }}
-                        title="زيادة 10 ج.م"
-                      >
-                        +10
-                      </button>
-                      <span style={{ fontSize: "0.82rem", color: "var(--text-secondary)", fontWeight: "bold", whiteSpace: "nowrap" }}>ج.م/ساعة</span>
-                    </div>
-                  </div>
-
-                  {/* 2. Calculated Time Control */}
-                  <div>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
-                      <label style={{ fontSize: "0.85rem", fontWeight: "bold", color: "var(--text-primary)" }}>الوقت المحسوب:</label>
-                      {isTimeModified && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setHoursInput(String(actualH));
-                            setMinutesInput(String(actualM));
-                          }}
-                          style={{
-                            background: "none",
-                            border: "none",
-                            color: "#c084fc",
-                            fontSize: "0.78rem",
-                            textDecoration: "underline",
-                            cursor: "pointer",
-                            padding: 0
-                          }}
-                        >
-                          استعادة الفعلي ({actualH}س {actualM}د)
-                        </button>
-                      )}
-                    </div>
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
-                      {/* Hours Stepper */}
-                      <div style={{ display: "flex", alignItems: "center", gap: "6px", backgroundColor: "var(--bg-tertiary)", padding: "5px 8px", borderRadius: "8px", border: "1px solid var(--border-color)" }}>
-                        <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)", minWidth: "40px" }}>ساعات:</span>
-                        <button
-                          type="button"
-                          onClick={() => setHoursInput(String(Math.max(0, curH - 1)))}
-                          style={{ width: "28px", height: "28px", borderRadius: "6px", border: "none", backgroundColor: "var(--bg-secondary)", color: "var(--text-primary)", fontWeight: "bold", cursor: "pointer" }}
-                        >-</button>
-                        <input
-                          type="number"
-                          min="0"
-                          value={hoursInput}
-                          onChange={(e) => setHoursInput(e.target.value)}
-                          style={{ flex: 1, textAlign: "center", border: "none", background: "transparent", color: "var(--text-primary)", fontSize: "1.05rem", fontWeight: "bold", width: "36px" }}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setHoursInput(String(curH + 1))}
-                          style={{ width: "28px", height: "28px", borderRadius: "6px", border: "none", backgroundColor: "var(--bg-secondary)", color: "var(--text-primary)", fontWeight: "bold", cursor: "pointer" }}
-                        >+</button>
-                      </div>
-
-                      {/* Minutes Stepper */}
-                      <div style={{ display: "flex", alignItems: "center", gap: "6px", backgroundColor: "var(--bg-tertiary)", padding: "5px 8px", borderRadius: "8px", border: "1px solid var(--border-color)" }}>
-                        <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)", minWidth: "40px" }}>دقائق:</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (curM >= 5) setMinutesInput(String(curM - 5));
-                            else if (curH > 0) {
-                              setHoursInput(String(curH - 1));
-                              setMinutesInput(String(curM + 55));
-                            } else {
-                              setMinutesInput("0");
-                            }
-                          }}
-                          style={{ width: "28px", height: "28px", borderRadius: "6px", border: "none", backgroundColor: "var(--bg-secondary)", color: "var(--text-primary)", fontWeight: "bold", cursor: "pointer" }}
-                        >-</button>
-                        <input
-                          type="number"
-                          min="0"
-                          max="59"
-                          value={minutesInput}
-                          onChange={(e) => setMinutesInput(e.target.value)}
-                          style={{ flex: 1, textAlign: "center", border: "none", background: "transparent", color: "var(--text-primary)", fontSize: "1.05rem", fontWeight: "bold", width: "36px" }}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (curM + 5 >= 60) {
-                              setHoursInput(String(curH + 1));
-                              setMinutesInput(String(curM + 5 - 60));
-                            } else {
-                              setMinutesInput(String(curM + 5));
-                            }
-                          }}
-                          style={{ width: "28px", height: "28px", borderRadius: "6px", border: "none", backgroundColor: "var(--bg-secondary)", color: "var(--text-primary)", fontWeight: "bold", cursor: "pointer" }}
-                        >+</button>
-                      </div>
-                    </div>
-
-                    {/* Quick minute adjustment chips */}
-                    <div style={{ display: "flex", gap: "6px", marginTop: "6px" }}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const totalM = Math.max(0, curH * 60 + curM - 15);
-                          setHoursInput(String(Math.floor(totalM / 60)));
-                          setMinutesInput(String(totalM % 60));
-                        }}
-                        style={{ flex: 1, padding: "5px 6px", fontSize: "0.75rem", borderRadius: "6px", border: "1px dashed var(--border-color)", background: "transparent", color: "var(--text-secondary)", cursor: "pointer" }}
-                      >
-                        - 15 دقيقة
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const totalM = curH * 60 + curM + 15;
-                          setHoursInput(String(Math.floor(totalM / 60)));
-                          setMinutesInput(String(totalM % 60));
-                        }}
-                        style={{ flex: 1, padding: "5px 6px", fontSize: "0.75rem", borderRadius: "6px", border: "1px dashed var(--border-color)", background: "transparent", color: "var(--text-secondary)", cursor: "pointer" }}
-                      >
-                        + 15 دقيقة
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const totalM = curH * 60 + curM + 30;
-                          setHoursInput(String(Math.floor(totalM / 60)));
-                          setMinutesInput(String(totalM % 60));
-                        }}
-                        style={{ flex: 1, padding: "5px 6px", fontSize: "0.75rem", borderRadius: "6px", border: "1px dashed var(--border-color)", background: "transparent", color: "var(--text-secondary)", cursor: "pointer" }}
-                      >
-                        + 30 دقيقة
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* 3. Live calculation summary badge */}
-                  <div style={{
-                    backgroundColor: "rgba(168, 85, 247, 0.12)",
-                    border: "1px solid rgba(168, 85, 247, 0.3)",
-                    borderRadius: "8px",
-                    padding: "8px 12px",
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center"
-                  }}>
-                    <div style={{ fontSize: "0.82rem", color: "#e9d5ff" }}>
-                      {curH}س و {curM}د × {effectiveRate} ج.م/ساعة
-                    </div>
-                    <strong style={{ fontSize: "1.1rem", color: "#c084fc" }}>
-                      = {roomCharge.toFixed(2)} ج.م
-                    </strong>
-                  </div>
+            {/* PlayStation room: editable time AND hourly rate */}
+            {isRoomBill && (
+              <div style={{ backgroundColor: "var(--bg-primary)", border: "1px solid #a855f7", borderRadius: "var(--radius-md)", padding: "12px", margin: "12px 0", display: "flex", flexDirection: "column", gap: "10px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.82rem", color: "var(--text-secondary)" }}>
+                  <span>وقت الغرفة ({roomName}) — قابل للتعديل:</span>
+                  <span style={{ direction: "ltr" }}>
+                    الفعلي: {Math.floor(roomSeconds / 3600)}س {Math.floor((roomSeconds % 3600) / 60)}د
+                  </span>
                 </div>
-              );
-            })()}
+                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                  <label style={{ fontSize: "0.82rem", whiteSpace: "nowrap" }}>ساعات:</label>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    value={hoursInput}
+                    onChange={(e) => setHoursInput(e.target.value)}
+                    style={{ width: "70px", padding: "7px 10px", borderRadius: "6px", border: "1px solid var(--border-color)", backgroundColor: "var(--bg-tertiary)", color: "var(--text-primary)" }}
+                  />
+                  <label style={{ fontSize: "0.82rem", whiteSpace: "nowrap" }}>دقائق:</label>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    max="59"
+                    value={minutesInput}
+                    onChange={(e) => setMinutesInput(e.target.value)}
+                    style={{ width: "70px", padding: "7px 10px", borderRadius: "6px", border: "1px solid var(--border-color)", backgroundColor: "var(--bg-tertiary)", color: "var(--text-primary)" }}
+                  />
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                  <label style={{ fontSize: "0.82rem", whiteSpace: "nowrap" }}>سعر الساعة:</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    value={rateInput}
+                    onChange={(e) => setRateInput(e.target.value)}
+                    style={{ flex: 1, padding: "7px 10px", borderRadius: "6px", border: "1px solid var(--border-color)", backgroundColor: "var(--bg-tertiary)", color: "var(--text-primary)" }}
+                  />
+                  <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>ج.م</span>
+                </div>
+              </div>
+            )}
 
             {/* Payment Method Selector */}
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginTop: "12px" }}>
@@ -504,11 +294,46 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             </label>
           </div>
 
-          <div className="modal-footer">
+          <div className="modal-footer" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
             <button type="button" className="btn-secondary" onClick={onClose}>إلغاء</button>
-            <button type="submit" className="btn-primary" disabled={discountBlocked} style={{ backgroundColor: discountBlocked ? "var(--border-color)" : "var(--success-color)", boxShadow: discountBlocked ? "none" : "0 4px 12px rgba(16, 185, 129, 0.3)", cursor: discountBlocked ? "not-allowed" : "pointer" }}>
-              {printReceipt ? "إتمام العملية وطباعة الفاتورة" : "إتمام العملية بدون طباعة"}
-            </button>
+            <div style={{ display: "flex", gap: "8px" }}>
+              {onPrintCopyWithOverrides && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() =>
+                    onPrintCopyWithOverrides(
+                      billsRoom ? effectiveRate : undefined,
+                      billsRoom ? overrideSeconds : undefined,
+                      discountPercent
+                    )
+                  }
+                  style={{
+                    borderColor: "#a855f7",
+                    color: "#c084fc",
+                    fontWeight: "bold",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "4px"
+                  }}
+                  title="طباعة نسخة من الفاتورة بالوقت والسعر الحاليين دون إنهاء الطلب"
+                >
+                  📄 طباعة نسخة
+                </button>
+              )}
+              <button
+                type="submit"
+                className="btn-primary"
+                disabled={discountBlocked}
+                style={{
+                  backgroundColor: discountBlocked ? "var(--border-color)" : "var(--success-color)",
+                  boxShadow: discountBlocked ? "none" : "0 4px 12px rgba(16, 185, 129, 0.3)",
+                  cursor: discountBlocked ? "not-allowed" : "pointer"
+                }}
+              >
+                {printReceipt ? "إتمام العملية وطباعة الفاتورة" : "إتمام العملية بدون طباعة"}
+              </button>
+            </div>
           </div>
         </form>
       </div>

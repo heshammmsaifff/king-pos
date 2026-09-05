@@ -1141,6 +1141,64 @@ pub fn transfer_pending(
     Ok(())
 }
 
+/// Transfer or merge a room session (elapsed time) to another room:
+/// - If target is available: start target room with source's total elapsed seconds.
+/// - If target is occupied: merge source's total elapsed seconds into target's accumulated_seconds.
+/// - In both cases, resets source room via stop_room.
+pub fn transfer_room_session(conn: &Connection, from_id: &str, to_id: &str) -> DbResult<()> {
+    if from_id == to_id {
+        return Ok(());
+    }
+
+    let from_row: Option<(String, Option<String>, i64)> = conn
+        .query_row(
+            "SELECT status, start_time, accumulated_seconds FROM tables_and_rooms WHERE id = ?1 AND type = 'ps_room'",
+            [from_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+
+    let Some((from_status, from_start_time, from_banked)) = from_row else {
+        return Ok(());
+    };
+
+    let from_running_extra = if from_status == "occupied" {
+        from_start_time
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
+            .map(|t| (Utc::now() - t.with_timezone(&Utc)).num_seconds().max(0))
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let total_from_seconds = from_banked + from_running_extra;
+
+    let to_row: Option<(String, Option<String>, i64)> = conn
+        .query_row(
+            "SELECT status, start_time, accumulated_seconds FROM tables_and_rooms WHERE id = ?1 AND type = 'ps_room'",
+            [to_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+
+    if let Some((to_status, _to_start_time, to_banked)) = to_row {
+        if to_status == "occupied" {
+            conn.execute(
+                "UPDATE tables_and_rooms SET accumulated_seconds = ?1 WHERE id = ?2",
+                params![to_banked + total_from_seconds, to_id],
+            )?;
+        } else {
+            let now_str = Utc::now().to_rfc3339();
+            conn.execute(
+                "UPDATE tables_and_rooms SET status = 'occupied', start_time = ?1, accumulated_seconds = ?2 WHERE id = ?3",
+                params![now_str, total_from_seconds, to_id],
+            )?;
+        }
+    }
+
+    stop_room(conn, from_id)?;
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Deletion / void audit log (append-only, no delete command by design)
 // ---------------------------------------------------------------------------

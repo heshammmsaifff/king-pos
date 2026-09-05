@@ -116,6 +116,13 @@ fn stop_room(state: State<'_, DbState>, id: String) -> Result<TableRoom, String>
     db::stop_room(&conn, &id).map_err(to_err)
 }
 
+/// Transfer or merge an active room session from one room to another.
+#[tauri::command]
+fn transfer_room_session(state: State<'_, DbState>, from_id: String, to_id: String) -> Result<(), String> {
+    let conn = state.0.lock().map_err(to_err)?;
+    db::transfer_room_session(&conn, &from_id, &to_id).map_err(to_err)
+}
+
 #[tauri::command]
 fn create_order(state: State<'_, DbState>, order: NewOrder) -> Result<OrderResult, String> {
     let mut conn = state.0.lock().map_err(to_err)?;
@@ -648,6 +655,7 @@ pub fn run() {
             start_room,
             pause_room,
             stop_room,
+            transfer_room_session,
             create_order,
             get_settings,
             save_settings,

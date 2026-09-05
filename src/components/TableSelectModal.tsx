@@ -9,6 +9,7 @@ interface TableSelectModalProps {
   onClose: () => void;
   onSelectTable: (id: string) => void;
   onStartRoom: (id: string) => void;
+  onCancelRoomTime?: (id: string) => void;
 }
 
 function fmtDuration(totalSeconds: number): string {
@@ -27,6 +28,7 @@ export const TableSelectModal: React.FC<TableSelectModalProps> = ({
   onClose,
   onSelectTable,
   onStartRoom,
+  onCancelRoomTime,
 }) => {
   const tables = spaces.filter((s) => s.type === "table");
   const rooms = spaces.filter((s) => s.type === "ps_room");
@@ -125,7 +127,7 @@ export const TableSelectModal: React.FC<TableSelectModalProps> = ({
                     <button className="btn-primary" style={{ flex: 1, padding: "5px", fontSize: "0.7rem" }} onClick={() => openOrder(r.id)}>
                       الطلب
                     </button>
-                    {!running && (
+                    {!running ? (
                       <button
                         className="btn-primary"
                         style={{ flex: 1, padding: "5px", fontSize: "0.7rem", backgroundColor: "#7e22ce" }}
@@ -133,7 +135,24 @@ export const TableSelectModal: React.FC<TableSelectModalProps> = ({
                       >
                         بدء الوقت
                       </button>
-                    )}
+                    ) : onCancelRoomTime ? (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{
+                          flex: 1,
+                          padding: "5px",
+                          fontSize: "0.7rem",
+                          color: "var(--danger-color)",
+                          borderColor: "var(--danger-color)",
+                          fontWeight: "bold",
+                        }}
+                        onClick={() => onCancelRoomTime(r.id)}
+                        title="إلغاء وتصفير وقت الغرفة تماماً"
+                      >
+                        إلغاء الوقت
+                      </button>
+                    ) : null}
                   </div>
                 </div>
               );

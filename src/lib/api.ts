@@ -360,9 +360,14 @@ export async function pauseRoom(id: string): Promise<TableRoom> {
   return await invoke<TableRoom>("pause_room", { id });
 }
 
-/** End the session and clear its banked time (after the bill is settled). */
+/** End the session and clear its banked time (after the bill is settled or cancelled). */
 export async function stopRoom(id: string): Promise<TableRoom> {
   return await invoke<TableRoom>("stop_room", { id });
+}
+
+/** Transfer or merge room elapsed time from one room to another. */
+export async function transferRoomSession(fromId: string, toId: string): Promise<void> {
+  await invoke("transfer_room_session", { fromId, toId });
 }
 
 // ---------------------------------------------------------------------------

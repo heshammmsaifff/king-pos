@@ -12,6 +12,8 @@ import { WasteModal } from "./components/WasteModal";
 import { buildReceiptText, formatDateTime12 } from "./lib/receipt";
 import { playNotification } from "./lib/sound";
 import { smartPrint } from "./lib/receipt-printer";
+import { RoomCopyModal } from "./components/RoomCopyModal";
+import { CancelItemModal } from "./components/CancelItemModal";
 import { Header } from "./components/Header";
 import { Categories } from "./components/Categories";
 import { ProductGrid } from "./components/ProductGrid";
@@ -28,8 +30,8 @@ import Swal from "sweetalert2";
 import "./App.css";
 
 type PendingAction =
-  | { type: "update_quantity"; productId: string; delta: number }
-  | { type: "remove_item"; productId: string }
+  | { type: "update_quantity"; productId: string; delta: number; reason?: string }
+  | { type: "remove_item"; productId: string; reason?: string }
   | { type: "clear_cart"; reason?: string }
   | { type: "open_admin" };
 
@@ -814,6 +816,13 @@ function App() {
   const [showTransferModal, setShowTransferModal] = useState<boolean>(false);
   const [showInventoryModal, setShowInventoryModal] = useState<boolean>(false);
   const [showCancelOrderModal, setShowCancelOrderModal] = useState<boolean>(false);
+  const [showRoomCopyModal, setShowRoomCopyModal] = useState<boolean>(false);
+  const [cancelItemTarget, setCancelItemTarget] = useState<{
+    productId: string;
+    productName: string;
+    quantity: number;
+    delta?: number;
+  } | null>(null);
   
   // Dynamic system configurations state
   const [taxEnabled, setTaxEnabled] = useState<boolean>(true);
@@ -1688,25 +1697,67 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
     }
   };
 
-  // Merge / move / split: move item quantities from one space's ticket to
-  // another via SQLite, then reconcile the in-memory map and the open cart.
-  const handleTransfer = async (fromId: string, toId: string, moves: { product_id: string; quantity: number }[]) => {
-    if (fromId === toId || moves.length === 0) return;
+  // Cancel a room's timer completely with a confirmation warning
+  const handleCancelRoomTime = async (roomId: string) => {
+    const room = spaces.find((s) => s.id === roomId);
+    const result = await Swal.fire({
+      title: "تحذير: إلغاء وقت الغرفة تماماً؟",
+      html: `هل أنت متأكد من رغبتك في إلغاء وتصفير وقت <strong>${room?.name || "الغرفة"}</strong> تماماً؟<br/><span style="color: #ef4444; font-size: 0.9rem;">سيتم تصفير العداد إلى 0 وإلغاء حساب وقت اللعب نهائياً دون تسجيل أي مبيعات.</span>`,
+      icon: "warning",
+      showCancelButton: true,
+      confirmButtonColor: "#ef4444",
+      cancelButtonColor: "#6b7280",
+      confirmButtonText: "نعم، إلغاء الوقت نهائياً",
+      cancelButtonText: "تراجع",
+    });
+    if (!result.isConfirmed) return;
     try {
-      await api.transferPending(fromId, toId, moves);
+      await api.stopRoom(roomId);
+      await refreshRooms();
+      logDeletion(
+        room?.name || "غرفة",
+        "إلغاء وقت غرفة",
+        room?.name || "غرفة",
+        "تم تصفير وإلغاء وقت الجلسة بالكامل بطلب من الكاشير"
+      );
+      toast.success("تم إلغاء وتصفير وقت الغرفة بنجاح.");
+    } catch (e) {
+      console.error("Error cancelling room time:", e);
+      toast.error("تعذّر إلغاء وقت الغرفة.");
+    }
+  };
+
+  // Merge / move / split: move item quantities and/or room session time
+  // from one space to another via SQLite, then reconcile in-memory map and cart.
+  const handleTransfer = async (
+    fromId: string,
+    toId: string,
+    moves: { product_id: string; quantity: number }[],
+    transferRoomTime: boolean = false
+  ) => {
+    if (fromId === toId) return;
+    if (moves.length === 0 && !transferRoomTime) return;
+    try {
+      if (moves.length > 0) {
+        await api.transferPending(fromId, toId, moves);
+      }
+      if (transferRoomTime) {
+        await api.transferRoomSession(fromId, toId);
+        await refreshRooms();
+      }
       const map = await reloadTableOrders();
       const openId = currentTableRef.current;
       if (openId === fromId || openId === toId) {
         const items = (map[openId] || []).map((i) => ({ ...i }));
         setCartItems(items.map((i) => ({ ...i })));
         setSavedItems(items.map((i) => ({ ...i })));
-        if (items.length === 0) {
+        if (items.length === 0 && (!transferRoomTime || openId === fromId)) {
           setCurrentTable(null);
           setOrderType("takeaway");
         }
       }
       setShowTransferModal(false);
-      toast.success("تمت العملية بنجاح.");
+      toast.success("تمت عملية النقل والدمج بنجاح.");
     } catch (e) {
       console.error(e);
       toast.error("تعذّرت عملية النقل.");
@@ -1798,7 +1849,13 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
   };
 
   // Actual actions that run after PIN validation or direct check
-  const executeUpdateQuantity = (productId: string, delta: number, savedQty: number, newQty: number) => {
+  const executeUpdateQuantity = (
+    productId: string,
+    delta: number,
+    savedQty: number,
+    newQty: number,
+    reason?: string
+  ) => {
     const item = cartItems.find((it) => it.product.id === productId);
     if (!item) return;
 
@@ -1821,7 +1878,8 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
       printPrepTickets(
         [{ name: item.product.name, quantity: cancelQty, notes: item.notes || "", destination: (item.product.destination || "kitchen") }],
         currentTable,
-        "إلغاء أصناف"
+        "إلغاء أصناف",
+        reason
       );
       setSavedItems((prev) =>
         prev
@@ -1835,11 +1893,11 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
       currentTable || "تيك اواي",
       "تقليل كمية",
       item.product.name,
-      `تقليل كمية الصنف بمقدار (${delta}) من (${savedQty}) إلى (${newQty})`
+      `تقليل كمية الصنف بمقدار (${delta}) من (${savedQty}) إلى (${newQty}) — سبب الإلغاء: ${reason || "غير محدد"}`
     );
   };
 
-  const executeRemoveItem = (productId: string, savedQty: number) => {
+  const executeRemoveItem = (productId: string, savedQty: number, reason?: string) => {
     const item = cartItems.find((it) => it.product.id === productId);
     if (!item) return;
 
@@ -1852,7 +1910,8 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
       printPrepTickets(
         [{ name: item.product.name, quantity: savedQty, notes: item.notes || "", destination: (item.product.destination || "kitchen") }],
         currentTable,
-        "إلغاء أصناف"
+        "إلغاء أصناف",
+        reason
       );
       setSavedItems((prev) => prev.filter((si) => si.product.id !== productId));
     }
@@ -1862,7 +1921,7 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
       currentTable || "تيك اواي",
       "حذف صنف",
       item.product.name,
-      `حذف الصنف بالكامل وكان مسجلاً منه (${savedQty}) حبة`
+      `حذف الصنف بالكامل وكان مسجلاً منه (${savedQty}) حبة — سبب الحذف: ${reason || "غير محدد"}`
     );
   };
 
@@ -1931,7 +1990,7 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
     }
   };
 
-  // Update item quantity (Intercept with PIN if reducing saved quantity and PIN protection is enabled)
+  // Update item quantity (Intercept with mandatory reason and PIN if reducing saved quantity)
   const handleUpdateQuantity = (productId: string, delta: number) => {
     const item = cartItems.find((item) => item.product.id === productId);
     if (!item) return;
@@ -1940,14 +1999,13 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
     const savedQty = savedItems.find((si) => si.product.id === productId)?.quantity || 0;
 
     if (newQty < savedQty) {
-      // Reducing an already-confirmed (printed) item is a supervisor action:
-      // ask for the PIN, then execute + print the cancellation bon.
-      if (pinProtectionEnabled) {
-        setPendingAction({ type: "update_quantity", productId, delta });
-        setShowPinModal(true);
-      } else {
-        executeUpdateQuantity(productId, delta, savedQty, newQty);
-      }
+      // Reducing an already-confirmed (printed) item requires mandatory reason:
+      setCancelItemTarget({
+        productId,
+        productName: item.product.name,
+        quantity: Math.abs(delta),
+        delta,
+      });
     } else {
       const updated = cartItems
         .map((item) => {
@@ -1962,22 +2020,48 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
     }
   };
 
-  // Remove item from cart (Intercept with PIN if it has saved quantity and PIN protection is enabled)
+  // Remove item from cart (Intercept with mandatory reason and PIN if it has saved quantity)
   const handleRemoveItem = (productId: string) => {
     const savedQty = savedItems.find((si) => si.product.id === productId)?.quantity || 0;
+    const item = cartItems.find((ci) => ci.product.id === productId);
 
     if (savedQty > 0) {
-      // Removing a confirmed item is a supervisor action (PIN), then it prints
-      // a cancellation bon (see executeRemoveItem).
-      if (pinProtectionEnabled) {
-        setPendingAction({ type: "remove_item", productId });
-        setShowPinModal(true);
-      } else {
-        executeRemoveItem(productId, savedQty);
-      }
+      // Removing an already-confirmed item requires mandatory reason:
+      setCancelItemTarget({
+        productId,
+        productName: item?.product.name || "صنف",
+        quantity: savedQty,
+      });
     } else {
       const updated = cartItems.filter((item) => item.product.id !== productId);
       updateCartAndSyncTable(updated);
+    }
+  };
+
+  // Process confirmed item deletion/reduction after reason is entered
+  const handleConfirmCancelItem = (reason: string) => {
+    if (!cancelItemTarget) return;
+    const { productId, quantity, delta } = cancelItemTarget;
+    setCancelItemTarget(null);
+
+    if (delta !== undefined) {
+      // Quantity reduction
+      const savedQty = savedItems.find((si) => si.product.id === productId)?.quantity || 0;
+      const currentQty = cartItems.find((ci) => ci.product.id === productId)?.quantity || 0;
+      if (pinProtectionEnabled) {
+        setPendingAction({ type: "update_quantity", productId, delta, reason });
+        setShowPinModal(true);
+      } else {
+        executeUpdateQuantity(productId, delta, savedQty, currentQty + delta, reason);
+      }
+    } else {
+      // Full removal
+      if (pinProtectionEnabled) {
+        setPendingAction({ type: "remove_item", productId, reason });
+        setShowPinModal(true);
+      } else {
+        executeRemoveItem(productId, quantity, reason);
+      }
     }
   };
 
@@ -2006,15 +2090,15 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
     if (!pendingAction) return;
 
     if (pendingAction.type === "update_quantity") {
-      const { productId, delta } = pendingAction;
+      const { productId, delta, reason } = pendingAction;
       const savedQty = savedItems.find((si) => si.product.id === productId)?.quantity || 0;
       const currentQty = cartItems.find((ci) => ci.product.id === productId)?.quantity || 0;
-      executeUpdateQuantity(productId, delta, savedQty, currentQty + delta);
+      executeUpdateQuantity(productId, delta, savedQty, currentQty + delta, reason);
 
     } else if (pendingAction.type === "remove_item") {
-      const { productId } = pendingAction;
+      const { productId, reason } = pendingAction;
       const savedQty = savedItems.find((si) => si.product.id === productId)?.quantity || 0;
-      executeRemoveItem(productId, savedQty);
+      executeRemoveItem(productId, savedQty, reason);
 
     } else if (pendingAction.type === "clear_cart") {
       executeClearCart(pendingAction.reason);
@@ -2345,9 +2429,14 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
   // Print a copy of the CURRENT bill without settling it: no payment, no stock
   // deduction, the table stays open and the cart untouched. Same layout as the
   // paid receipt but marked "(نسخة)" and without a payment method.
-  const handlePrintCopy = () => {
+  // Supports rateOverride, secondsOverride, and discountPercentOverride for room adjustments.
+  const handlePrintCopy = (
+    rateOverride?: number,
+    secondsOverride?: number,
+    discountPercentOverride?: number
+  ) => {
     const hasRoom =
-      currentSpace && currentSpace.type === "ps_room" && currentSpace.status === "occupied";
+      currentSpace && currentSpace.type === "ps_room" && (currentSpace.status === "occupied" || roomElapsedSeconds > 0);
     if (cartItems.length === 0 && !hasRoom) {
       toast.error("لا يوجد ما يُطبع في الفاتورة الحالية.");
       return;
@@ -2358,9 +2447,15 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
     }
 
     const sub = cartItems.reduce((s, i) => s + i.product.price * i.quantity, 0);
-    const tax = taxEnabled ? sub * (taxRate / 100) : 0;
-    const roomCharge = hasRoom ? roomTimeCharge : 0;
-    const total = sub + tax + roomCharge;
+    const discPct = discountPercentOverride !== undefined ? discountPercentOverride : 0;
+    const discAmt = discPct > 0 ? sub * (discPct / 100) : 0;
+    const taxable = Math.max(0, sub - discAmt);
+    const tax = taxEnabled ? taxable * (taxRate / 100) : 0;
+
+    const effectiveRate = rateOverride !== undefined ? rateOverride : (currentSpace?.hourly_rate || 0);
+    const effectiveSeconds = secondsOverride !== undefined ? secondsOverride : roomElapsedSeconds;
+    const roomCharge = hasRoom ? Math.ceil((effectiveSeconds / 3600) * effectiveRate) : 0;
+    const total = taxable + tax + roomCharge;
 
     const printText = buildReceiptText({
       restaurantName,
@@ -2374,6 +2469,8 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
         quantity: item.quantity,
       })),
       subtotal: sub,
+      discountPercent: discPct > 0 ? discPct : undefined,
+      discountAmount: discAmt > 0 ? discAmt : undefined,
       roomCharge,
       taxEnabled,
       taxRate,
@@ -2573,7 +2670,18 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
           onPay={() => setShowPaymentModal(true)}
           onShowTables={() => setShowTableSelectModal(true)}
           onTransfer={() => setShowTransferModal(true)}
-          onPrintCopy={handlePrintCopy}
+          onPrintCopy={() => {
+            if (isRoom && (currentSpace?.status === "occupied" || roomElapsedSeconds > 0)) {
+              setShowRoomCopyModal(true);
+            } else {
+              handlePrintCopy();
+            }
+          }}
+          onCancelRoomTime={
+            isRoom && (currentSpace?.status === "occupied" || roomElapsedSeconds > 0) && currentTable
+              ? () => handleCancelRoomTime(currentTable)
+              : undefined
+          }
         />
 
         {/* Right Column: Menu categories + grid */}
@@ -2606,6 +2714,9 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
           roomSeconds={roomElapsedSeconds}
           roomDefaultRate={currentSpace?.hourly_rate || 0}
           onClose={() => setShowPaymentModal(false)}
+          onPrintCopyWithOverrides={(rate, seconds, disc) => {
+            handlePrintCopy(rate, seconds, disc);
+          }}
           onPaymentComplete={handlePaymentComplete}
         />
       )}
@@ -2626,8 +2737,10 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
           items={cartItems}
           spaces={spaces}
           occupiedIds={Object.keys(tableOrders)}
+          isRoom={isRoom}
+          roomSeconds={roomElapsedSeconds}
           onClose={() => setShowTransferModal(false)}
-          onConfirm={(toId, moves) => handleTransfer(currentTable, toId, moves)}
+          onConfirm={(toId, moves, transferTime) => handleTransfer(currentTable, toId, moves, transferTime)}
         />
       )}
 
@@ -2641,6 +2754,35 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
           onClose={() => setShowTableSelectModal(false)}
           onSelectTable={handleSelectTable}
           onStartRoom={handleStartRoom}
+          onCancelRoomTime={handleCancelRoomTime}
+        />
+      )}
+
+      {/* Room Copy Modal (Custom Time & Hourly Rate) */}
+      {showRoomCopyModal && currentSpace && (
+        <RoomCopyModal
+          roomName={currentSpace.name}
+          actualSeconds={roomElapsedSeconds}
+          defaultRate={currentSpace.hourly_rate || 0}
+          itemsSubtotal={subtotalSum}
+          taxEnabled={taxEnabled}
+          taxRate={taxRate}
+          onClose={() => setShowRoomCopyModal(false)}
+          onConfirmPrint={(rateOverride, secondsOverride) => {
+            setShowRoomCopyModal(false);
+            handlePrintCopy(rateOverride, secondsOverride);
+          }}
+        />
+      )}
+
+      {/* Cancel Confirmed Item Modal (Mandatory Reason) */}
+      {cancelItemTarget && (
+        <CancelItemModal
+          productName={cancelItemTarget.productName}
+          cancelQuantity={cancelItemTarget.quantity}
+          tableName={currentSpace ? currentSpace.name : (currentTable || undefined)}
+          onClose={() => setCancelItemTarget(null)}
+          onConfirm={handleConfirmCancelItem}
         />
       )}
 
