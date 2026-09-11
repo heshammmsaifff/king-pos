@@ -37,6 +37,7 @@ fn err<E: std::fmt::Display>(e: E) -> ApiError {
 /// is running; logs and exits its task if binding fails.
 pub fn spawn(state: AppState) {
     tauri::async_runtime::spawn(async move {
+        let err_app = state.app.clone();
         let app = Router::new()
             .route("/api/health", get(health))
             .route("/api/menu", get(menu))
@@ -57,7 +58,19 @@ pub fn spawn(state: AppState) {
                     eprintln!("LAN server error: {}", e);
                 }
             }
-            Err(e) => eprintln!("Failed to bind LAN server on :8080 — {}", e),
+            Err(e) => {
+                eprintln!("Failed to bind LAN server on :8080 — {}", e);
+                use tauri_plugin_dialog::DialogExt;
+                err_app
+                    .dialog()
+                    .message(format!(
+                        "تحذير: تعذّر تشغيل خادم الاتصال مع تطبيق الكابتن على المنفذ 8080:\n{}\nتأكد من عدم وجود برنامج آخر يستخدم المنفذ أو إعادة تشغيل الجهاز.",
+                        e
+                    ))
+                    .title("خطأ في شبكة الكابتن")
+                    .kind(tauri_plugin_dialog::MessageDialogKind::Error)
+                    .show(|_| {});
+            }
         }
     });
 }

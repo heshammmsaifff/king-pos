@@ -33,6 +33,9 @@ interface CartProps {
   onTransfer?: () => void;
   onPrintCopy?: () => void;
   onCancelRoomTime?: () => void;
+  onPauseRoomTime?: () => void;
+  onResumeRoomTime?: () => void;
+  onStartRoomTime?: () => void;
 }
 
 export const Cart: React.FC<CartProps> = ({
@@ -59,6 +62,9 @@ export const Cart: React.FC<CartProps> = ({
   onTransfer,
   onPrintCopy,
   onCancelRoomTime,
+  onPauseRoomTime,
+  onResumeRoomTime,
+  onStartRoomTime,
 }) => {
   const [editingNotesId, setEditingNotesId] = useState<string | null>(null);
   const [tempNotes, setTempNotes] = useState<string>("");
@@ -251,12 +257,62 @@ export const Cart: React.FC<CartProps> = ({
               </div>
             )}
             {isRoom && roomActive && (
-              <div className="summary-row" style={{ color: "#a855f7", fontWeight: "bold", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <div
+                className="summary-row"
+                style={{
+                  color: roomRunning ? "#a855f7" : "#f59e0b",
+                  fontWeight: "bold",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: "4px",
+                  padding: "4px 0",
+                }}
+              >
                 <span>
-                  وقت اللعب ({elapsedLabel}){!roomRunning && " — موقوف"}:
+                  وقت اللعب ({elapsedLabel}){!roomRunning ? " — موقوف مؤقتاً ⏸️" : " ⏱️"}:
                 </span>
                 <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                   <span>{roomTimeCharge.toFixed(2)} ج.م</span>
+                  {roomRunning && onPauseRoomTime && (
+                    <button
+                      type="button"
+                      onClick={onPauseRoomTime}
+                      title="إيقاف وقت الغرفة مؤقتاً"
+                      style={{
+                        background: "rgba(245, 158, 11, 0.15)",
+                        border: "1px solid #f59e0b",
+                        color: "#f59e0b",
+                        borderRadius: "4px",
+                        padding: "2px 6px",
+                        fontSize: "0.72rem",
+                        cursor: "pointer",
+                        fontWeight: "bold",
+                      }}
+                    >
+                      ⏸️ إيقاف مؤقت
+                    </button>
+                  )}
+                  {!roomRunning && onResumeRoomTime && (
+                    <button
+                      type="button"
+                      onClick={onResumeRoomTime}
+                      title="استئناف وقت الغرفة"
+                      style={{
+                        background: "rgba(34, 197, 94, 0.15)",
+                        border: "1px solid #22c55e",
+                        color: "#22c55e",
+                        borderRadius: "4px",
+                        padding: "2px 6px",
+                        fontSize: "0.72rem",
+                        cursor: "pointer",
+                        fontWeight: "bold",
+                      }}
+                    >
+                      ▶️ استئناف
+                    </button>
+                  )}
                   {onCancelRoomTime && (
                     <button
                       type="button"
@@ -267,16 +323,47 @@ export const Cart: React.FC<CartProps> = ({
                         border: "1px solid var(--danger-color)",
                         color: "var(--danger-color)",
                         borderRadius: "4px",
-                        padding: "1px 6px",
+                        padding: "2px 6px",
                         fontSize: "0.72rem",
                         cursor: "pointer",
-                        fontWeight: "bold"
+                        fontWeight: "bold",
                       }}
                     >
                       إلغاء الوقت
                     </button>
                   )}
                 </div>
+              </div>
+            )}
+            {isRoom && !roomActive && onStartRoomTime && (
+              <div
+                className="summary-row"
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  padding: "4px 0",
+                }}
+              >
+                <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
+                  وقت الغرفة: لم يبدأ بعد
+                </span>
+                <button
+                  type="button"
+                  onClick={onStartRoomTime}
+                  style={{
+                    background: "#7e22ce",
+                    color: "white",
+                    border: "none",
+                    borderRadius: "4px",
+                    padding: "3px 8px",
+                    fontSize: "0.75rem",
+                    cursor: "pointer",
+                    fontWeight: "bold",
+                  }}
+                >
+                  ▶️ بدء وقت الغرفة
+                </button>
               </div>
             )}
             <div className="summary-row total">

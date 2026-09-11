@@ -12,6 +12,7 @@ pub type DbResult<T> = rusqlite::Result<T>;
 /// default data on first run.
 pub fn open(path: &Path) -> DbResult<Connection> {
     let conn = Connection::open(path)?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     init_schema(&conn)?;
@@ -524,6 +525,19 @@ pub fn delete_table(conn: &Connection, id: &str) -> DbResult<()> {
 /// occupied. Any previously banked time in `accumulated_seconds` is kept, so
 /// resuming after a pause continues from where it stopped.
 pub fn start_room(conn: &Connection, id: &str) -> DbResult<TableRoom> {
+    let row: Option<Option<String>> = conn
+        .query_row(
+            "SELECT start_time FROM tables_and_rooms WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+
+    // If it's already actively ticking, do not overwrite start_time!
+    if let Some(Some(_)) = row {
+        return get_table(conn, id);
+    }
+
     let now = Utc::now().to_rfc3339();
     conn.execute(
         "UPDATE tables_and_rooms SET status = 'occupied', start_time = ?1 WHERE id = ?2",
@@ -533,8 +547,9 @@ pub fn start_room(conn: &Connection, id: &str) -> DbResult<TableRoom> {
 }
 
 /// Pause a running session: bank the elapsed seconds of the current segment
-/// into `accumulated_seconds` and clear the running timer. Resuming with
-/// `start_room` continues from the banked total (it does NOT restart at zero).
+/// into `accumulated_seconds` and clear the running timer (`start_time = NULL`).
+/// The room remains `occupied` so it cannot be assigned to another customer.
+/// Resuming with `start_room` continues from the banked total without losing a second.
 pub fn pause_room(conn: &Connection, id: &str) -> DbResult<TableRoom> {
     let row: Option<(Option<String>, i64)> = conn
         .query_row(
@@ -550,7 +565,7 @@ pub fn pause_room(conn: &Connection, id: &str) -> DbResult<TableRoom> {
             .map(|t| (Utc::now() - t.with_timezone(&Utc)).num_seconds().max(0))
             .unwrap_or(0);
         conn.execute(
-            "UPDATE tables_and_rooms SET status = 'available', start_time = NULL,
+            "UPDATE tables_and_rooms SET status = 'occupied', start_time = NULL,
                 accumulated_seconds = ?1 WHERE id = ?2",
             params![banked + extra, id],
         )?;

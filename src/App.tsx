@@ -1670,15 +1670,42 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
   };
 
   // PlayStation room session handlers
-  // Start a PS-room session. Confirm first — once started the timer runs until
-  // the bill is settled (no pause, no reset).
+  // Pause a running PS-room session
+  const handlePauseRoom = async (id: string) => {
+    try {
+      await api.pauseRoom(id);
+      await refreshRooms();
+      toast.success("تم إيقاف وقت الغرفة مؤقتاً ⏸️");
+    } catch (e) {
+      console.error("Error pausing room:", e);
+      toast.error("تعذّر إيقاف وقت الغرفة مؤقتاً.");
+    }
+  };
+
+  // Resume a paused PS-room session
+  const handleResumeRoom = async (id: string) => {
+    try {
+      await api.startRoom(id);
+      await refreshRooms();
+      toast.success("تم استئناف وقت الغرفة ▶️");
+    } catch (e) {
+      console.error("Error resuming room:", e);
+      toast.error("تعذّر استئناف وقت الغرفة.");
+    }
+  };
+
+  // Start a PS-room session (or resume if already paused).
   const handleStartRoom = async (id: string) => {
     const room = spaces.find((s) => s.id === id);
+    const isPaused = !room?.start_time && (room?.accumulated_seconds || 0) > 0;
+    if (isPaused) {
+      return handleResumeRoom(id);
+    }
     const result = await Swal.fire({
       title: "بدء وقت الغرفة؟",
       html: `سيبدأ احتساب الوقت الآن لـ <strong>${room?.name || "الغرفة"}</strong>${
         room?.hourly_rate ? ` بسعر <strong>${room.hourly_rate} ج.م/ساعة</strong>` : ""
-      }.<br/>لا يمكن الإيقاف المؤقت أو التصفير بعد البدء.`,
+      }.`,
       icon: "question",
       showCancelButton: true,
       confirmButtonColor: "#7e22ce",
@@ -2642,7 +2669,7 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
         }}
         onShowWaste={() => setShowWasteModal(true)}
         onShowRooms={() => setShowTableSelectModal(true)}
-        occupiedRoomsCount={rooms.filter((r) => r.status === "occupied").length}
+        occupiedRoomsCount={rooms.filter((r) => r.status === "occupied" || !!r.start_time || (r.accumulated_seconds || 0) > 0).length}
       />
 
       {/* 2. Main Workspace Layout */}
@@ -2656,7 +2683,7 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
           taxRate={taxRate}
           isRoom={isRoom}
           roomActive={isRoom && roomElapsedSeconds > 0}
-          roomRunning={isRoom && currentSpace?.status === "occupied"}
+          roomRunning={isRoom && !!currentSpace?.start_time}
           roomElapsedSeconds={roomElapsedSeconds}
           roomTimeCharge={roomTimeCharge}
           orderNote={orderNote}
@@ -2680,6 +2707,21 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
           onCancelRoomTime={
             isRoom && (currentSpace?.status === "occupied" || roomElapsedSeconds > 0) && currentTable
               ? () => handleCancelRoomTime(currentTable)
+              : undefined
+          }
+          onPauseRoomTime={
+            isRoom && !!currentSpace?.start_time && currentTable
+              ? () => handlePauseRoom(currentTable)
+              : undefined
+          }
+          onResumeRoomTime={
+            isRoom && !currentSpace?.start_time && (currentSpace?.accumulated_seconds || 0) > 0 && currentTable
+              ? () => handleResumeRoom(currentTable)
+              : undefined
+          }
+          onStartRoomTime={
+            isRoom && !currentSpace?.start_time && (currentSpace?.accumulated_seconds || 0) === 0 && currentTable
+              ? () => handleStartRoom(currentTable)
               : undefined
           }
         />
@@ -2754,6 +2796,8 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
           onClose={() => setShowTableSelectModal(false)}
           onSelectTable={handleSelectTable}
           onStartRoom={handleStartRoom}
+          onPauseRoom={handlePauseRoom}
+          onResumeRoom={handleResumeRoom}
           onCancelRoomTime={handleCancelRoomTime}
         />
       )}
