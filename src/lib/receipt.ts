@@ -109,7 +109,7 @@ export function buildReceiptText(d: ReceiptData): string {
   // Contact footer at the very bottom: address on the right, phone on the left.
   L.push("[hr]");
   L.push("#!r شارع كفر العدوي - برج ابو درهوس");
-  L.push("#!l 01067674340");
+  L.push("#!l 01067674340 - 01214447212");
 
   return L.join("\n");
 }

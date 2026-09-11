@@ -274,7 +274,7 @@ fn build_takeaway_receipt(
     }
     l.push_str(&format!("#!bs TOTAL\t{:.2} EGP\n", result.total));
     l.push_str("[hr]\n#!c Thank you!\n#!c شكراً لزيارتكم\n[hr]\n");
-    l.push_str("#!r شارع كفر العدوي - برج ابو درهوس\n#!l 01067674340\n");
+    l.push_str("#!r شارع كفر العدوي - برج ابو درهوس\n#!l 01067674340 - 01214447212\n");
     l
 }
 
