@@ -16,7 +16,7 @@ interface HeaderProps {
   onShowExpensesList: () => void;
   onShowInvoices: () => void;
   onShowWaste: () => void;
-  onShowRooms: () => void;
+  onShowRooms?: () => void;
   occupiedRoomsCount: number;
 }
 
@@ -36,7 +36,6 @@ export const Header: React.FC<HeaderProps> = ({
   onShowExpensesList,
   onShowInvoices,
   onShowWaste,
-  onShowRooms,
   occupiedRoomsCount,
 }) => {
   const [time, setTime] = useState<string>("");
@@ -195,25 +194,47 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         </div>
         {currentTable && (
-          <div className="table-select-badge" style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "0.9rem", padding: "4px 12px" }}>
-            {currentTable}
+          <div
+            className="table-select-badge"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "10px",
+              fontSize: "0.9rem",
+              padding: "4px 8px 4px 12px",
+              backgroundColor: "rgba(59, 130, 246, 0.12)",
+              border: "1.5px solid var(--accent-color)",
+              borderRadius: "var(--radius-md)",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+              <span style={{ fontSize: "1rem" }}>🪑</span>
+              <span style={{ fontWeight: "bold", color: "var(--text-primary)" }}>{currentTable}</span>
+            </div>
             <button
               onClick={(e) => {
                 e.stopPropagation();
                 onClearTable();
               }}
               style={{
-                background: "none",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "4px",
+                backgroundColor: "#ef4444",
+                color: "white",
                 border: "none",
-                color: "var(--danger-color)",
-                cursor: "pointer",
+                borderRadius: "6px",
+                padding: "4px 10px",
+                fontSize: "0.8rem",
                 fontWeight: "bold",
-                marginRight: "5px",
-                fontSize: "1rem"
+                cursor: "pointer",
+                boxShadow: "0 1px 2px rgba(0,0,0,0.15)",
+                transition: "background-color 0.15s ease",
               }}
-              title="إلغاء تحديد الطاولة"
+              title="إغلاق الطاولة والعودة للسفري"
             >
-              ×
+              <span style={{ fontSize: "0.85rem", lineHeight: 1 }}>✕</span>
+              <span>إغلاق الطاولة</span>
             </button>
           </div>
         )}
@@ -230,50 +251,39 @@ export const Header: React.FC<HeaderProps> = ({
           المخزن
         </button>
 
-        <button className="header-btn" onClick={onShowRooms} style={{ position: "relative" }}>
-          البلايستيشن
-          {occupiedRoomsCount > 0 && (
-            <span style={{
-              position: "absolute",
-              top: "-8px",
-              right: "-8px",
-              backgroundColor: "#a855f7",
-              color: "white",
-              fontSize: "0.75rem",
-              fontWeight: "bold",
-              borderRadius: "50%",
-              width: "20px",
-              height: "20px",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              border: "2px solid var(--bg-secondary)"
-            }}>
-              {occupiedRoomsCount}
-            </span>
-          )}
-        </button>
-
-        <button className="header-btn" onClick={onShowTables} style={{ position: "relative" }}>
-          خريطة الطاولات
-          {occupiedTablesCount > 0 && (
-            <span style={{
-              position: "absolute",
-              top: "-8px",
-              right: "-8px",
-              backgroundColor: "var(--accent-color)",
-              color: "white",
-              fontSize: "0.75rem",
-              fontWeight: "bold",
-              borderRadius: "50%",
-              width: "20px",
-              height: "20px",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              border: "2px solid var(--bg-secondary)"
-            }}>
-              {occupiedTablesCount}
+        <button
+          className="header-btn"
+          onClick={onShowTables}
+          style={{
+            position: "relative",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "6px",
+          }}
+          title="خريطة الطاولات وغرف البلايستيشن"
+        >
+          <span>خريطة الطاولات والغرف</span>
+          {(occupiedTablesCount > 0 || (occupiedRoomsCount || 0) > 0) && (
+            <span
+              style={{
+                position: "absolute",
+                top: "-8px",
+                right: "-8px",
+                backgroundColor: (occupiedRoomsCount || 0) > 0 ? "#a855f7" : "var(--accent-color)",
+                color: "white",
+                fontSize: "0.75rem",
+                fontWeight: "bold",
+                borderRadius: "10px",
+                minWidth: "20px",
+                height: "20px",
+                padding: "0 5px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                border: "2px solid var(--bg-secondary)",
+              }}
+            >
+              {occupiedTablesCount + (occupiedRoomsCount || 0)}
             </span>
           )}
         </button>

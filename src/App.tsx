@@ -666,6 +666,182 @@ function CancelOrderModal({
   );
 }
 
+function UnconfirmedOrderModal({
+  tableName,
+  unconfirmedItems,
+  hasReductions,
+  onDiscard,
+  onSaveAndSend,
+  onClose,
+}: {
+  tableName: string;
+  unconfirmedItems: { name: string; quantity: number; price: number; destination: string }[];
+  hasReductions: boolean;
+  onDiscard: () => void;
+  onSaveAndSend: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <div className="modal-overlay" style={{ zIndex: 10000, backgroundColor: "rgba(0,0,0,0.7)" }} onClick={onClose}>
+      <div
+        className="modal-content"
+        style={{
+          maxWidth: "480px",
+          width: "95%",
+          backgroundColor: "var(--bg-secondary)",
+          borderRadius: "var(--radius-lg)",
+          boxShadow: "0 20px 25px -5px rgba(0,0,0,0.5)",
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="modal-header" style={{ backgroundColor: "var(--bg-tertiary)" }}>
+          <h3 className="modal-title" style={{ fontSize: "1.05rem", display: "flex", alignItems: "center", gap: "8px" }}>
+            <span>⚠️</span>
+            <span>تنبيه: أصناف غير مؤكدة ({tableName})</span>
+          </h3>
+          <button className="modal-close" onClick={onClose} title="تراجع ومتابعة الطلب">×</button>
+        </div>
+
+        <div className="modal-body" style={{ padding: "18px", display: "flex", flexDirection: "column", gap: "14px" }}>
+          <div
+            style={{
+              backgroundColor: "rgba(245, 158, 11, 0.12)",
+              border: "1px solid rgba(245, 158, 11, 0.3)",
+              borderRadius: "var(--radius-md)",
+              padding: "12px 14px",
+              fontSize: "0.88rem",
+              color: "#f59e0b",
+              lineHeight: 1.5,
+            }}
+          >
+            توجد أصناف مضافة أو تعديلات على طلب <strong>{tableName}</strong> لم يتم تأكيدها أو إرسالها للتحضير بعد.
+            يرجى تحديد الإجراء المطلوب:
+          </div>
+
+          {unconfirmedItems.length > 0 && (
+            <div>
+              <div style={{ fontSize: "0.82rem", fontWeight: "bold", color: "var(--text-secondary)", marginBottom: "8px" }}>
+                الأصناف الجديدة التي لم يتم تأكيدها:
+              </div>
+              <div
+                style={{
+                  backgroundColor: "var(--bg-primary)",
+                  borderRadius: "var(--radius-md)",
+                  border: "1px solid var(--border-color)",
+                  padding: "8px 12px",
+                  maxHeight: "180px",
+                  overflowY: "auto",
+                }}
+              >
+                {unconfirmedItems.map((it, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      padding: "6px 0",
+                      borderBottom: idx < unconfirmedItems.length - 1 ? "1px dashed var(--border-color)" : "none",
+                      fontSize: "0.85rem",
+                    }}
+                  >
+                    <span>
+                      <strong>{it.name}</strong> × {it.quantity}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: "0.75rem",
+                        padding: "2px 8px",
+                        borderRadius: "10px",
+                        backgroundColor: it.destination === "bar" ? "rgba(56, 189, 248, 0.15)" : "rgba(249, 115, 22, 0.15)",
+                        color: it.destination === "bar" ? "#38bdf8" : "#f97316",
+                        fontWeight: "bold",
+                      }}
+                    >
+                      {it.destination === "bar" ? "البار" : "المطبخ"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {hasReductions && (
+            <div style={{ fontSize: "0.8rem", color: "var(--danger-color)" }}>
+              • تم حذف أو تقليل بعض الأصناف المسجلة سابقاً على الطاولة.
+            </div>
+          )}
+        </div>
+
+        <div
+          className="modal-footer"
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            gap: "10px",
+            padding: "14px 18px",
+            backgroundColor: "var(--bg-tertiary)",
+            flexWrap: "wrap",
+          }}
+        >
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={onClose}
+            style={{ padding: "8px 14px", fontSize: "0.85rem" }}
+          >
+            تراجع ومتابعة التعديل
+          </button>
+          <div style={{ display: "flex", gap: "10px" }}>
+            <button
+              type="button"
+              className="btn-danger"
+              onClick={onDiscard}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "6px",
+                backgroundColor: "#dc2626",
+                color: "white",
+                padding: "8px 16px",
+                fontSize: "0.85rem",
+                borderRadius: "var(--radius-md)",
+                border: "none",
+                fontWeight: "bold",
+                cursor: "pointer",
+              }}
+            >
+              <span>✕</span>
+              <span>إلغاء وعدم حفظ</span>
+            </button>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={onSaveAndSend}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "6px",
+                backgroundColor: "#16a34a",
+                color: "white",
+                padding: "8px 18px",
+                fontSize: "0.85rem",
+                borderRadius: "var(--radius-md)",
+                border: "none",
+                fontWeight: "bold",
+                cursor: "pointer",
+              }}
+            >
+              <span>✓</span>
+              <span>حفظ المنتجات وإرسالها</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ExpenseModal({
   onClose,
   onConfirm,
@@ -816,6 +992,7 @@ function App() {
   const [showTransferModal, setShowTransferModal] = useState<boolean>(false);
   const [showInventoryModal, setShowInventoryModal] = useState<boolean>(false);
   const [showCancelOrderModal, setShowCancelOrderModal] = useState<boolean>(false);
+  const [showUnconfirmedModal, setShowUnconfirmedModal] = useState<boolean>(false);
   const [showRoomCopyModal, setShowRoomCopyModal] = useState<boolean>(false);
   const [cancelItemTarget, setCancelItemTarget] = useState<{
     productId: string;
@@ -1833,7 +2010,9 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
   const handleClearTable = () => {
     let updatedTableOrders = { ...tableOrders };
     if (currentTable) {
-      if (cartItems.length > 0) {
+      if (savedItems.length > 0) {
+        updatedTableOrders[currentTable] = savedItems;
+      } else if (cartItems.length > 0) {
         updatedTableOrders[currentTable] = cartItems;
       } else {
         delete updatedTableOrders[currentTable];
@@ -1849,10 +2028,84 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
     setOrderNote("");
   };
 
+  // Inspect if current table has unconfirmed changes
+  const getUnconfirmedOrderDetails = () => {
+    const unconfirmedItems: { name: string; quantity: number; price: number; destination: string }[] = [];
+    cartItems.forEach((item) => {
+      const saved = savedItems.find((si) => si.product.id === item.product.id);
+      const savedQty = saved ? saved.quantity : 0;
+      const addedQty = item.quantity - savedQty;
+      if (addedQty > 0) {
+        unconfirmedItems.push({
+          name: item.product.name,
+          quantity: addedQty,
+          price: item.product.price,
+          destination: item.product.destination || "kitchen",
+        });
+      }
+    });
+
+    const hasReductions = savedItems.some((savedItem) => {
+      const current = cartItems.find((ci) => ci.product.id === savedItem.product.id);
+      const currentQty = current ? current.quantity : 0;
+      return savedItem.quantity > currentQty;
+    });
+
+    return {
+      unconfirmedItems,
+      hasReductions,
+      hasChanges: unconfirmedItems.length > 0 || hasReductions,
+    };
+  };
+
+  // Request to close/clear table: prompts if unconfirmed changes exist
+  const handleRequestClearTable = () => {
+    if (!currentTable) {
+      handleClearTable();
+      return;
+    }
+
+    const { hasChanges } = getUnconfirmedOrderDetails();
+    if (hasChanges) {
+      setShowUnconfirmedModal(true);
+      return;
+    }
+
+    handleClearTable();
+  };
+
+  // User chooses "إلغاء وعدم حفظ"
+  const handleDiscardUnconfirmedAndClear = () => {
+    if (currentTable) {
+      let updatedTableOrders = { ...tableOrders };
+      if (savedItems.length > 0) {
+        updatedTableOrders[currentTable] = savedItems;
+      } else {
+        delete updatedTableOrders[currentTable];
+      }
+      setTableOrders(updatedTableOrders);
+      localStorage.setItem("table_orders", JSON.stringify(updatedTableOrders));
+    }
+
+    setCurrentTable(null);
+    setOrderType("takeaway");
+    setCartItems([]);
+    setSavedItems([]);
+    setOrderNote("");
+    setShowUnconfirmedModal(false);
+    toast("تم إلغاء الأصناف غير المؤكدة والعودة للوضع الافتراضي.");
+  };
+
+  // User chooses "حفظ المنتجات وإرسالها"
+  const handleSaveAndSendAndClear = () => {
+    setShowUnconfirmedModal(false);
+    handleHoldOrder();
+  };
+
   // Handle Order Type Tab changes
   const handleSetOrderType = (type: "dine_in" | "takeaway") => {
     if (type === "takeaway") {
-      handleClearTable();
+      handleRequestClearTable();
     } else {
       setShowTableSelectModal(true);
     }
@@ -2871,6 +3124,18 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
         />
       )}
 
+      {/* Unconfirmed Order on Close Modal */}
+      {showUnconfirmedModal && currentTable && (
+        <UnconfirmedOrderModal
+          tableName={currentSpace ? currentSpace.name : currentTable}
+          unconfirmedItems={getUnconfirmedOrderDetails().unconfirmedItems}
+          hasReductions={getUnconfirmedOrderDetails().hasReductions}
+          onDiscard={handleDiscardUnconfirmedAndClear}
+          onSaveAndSend={handleSaveAndSendAndClear}
+          onClose={() => setShowUnconfirmedModal(false)}
+        />
+      )}
+
       {/* Expense Modal */}
       {showExpenseModal && (
         <ExpenseModal
@@ -2939,6 +3204,16 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
           shifts={shiftsForFilter}
           currentShiftId={currentShift?.id ?? null}
           spaces={spaces}
+          onShiftUpdated={(updatedShift) => {
+            if (updatedShift) {
+              if (currentShift && updatedShift.id === currentShift.id) {
+                setCurrentShift(updatedShift);
+              }
+              setShiftReportShifts((prev) =>
+                prev.map((s) => (s.id === updatedShift.id ? updatedShift : s))
+              );
+            }
+          }}
           onClose={() => setShowInvoiceHistoryModal(false)}
         />
       )}

@@ -475,6 +475,16 @@ fn list_orders(
 }
 
 #[tauri::command]
+fn update_order_payment_method(
+    state: State<'_, DbState>,
+    order_id: String,
+    payment_method: String,
+) -> Result<serde_json::Value, String> {
+    let conn = state.0.lock().map_err(to_err)?;
+    db::update_order_payment_method(&conn, &order_id, &payment_method).map_err(to_err)
+}
+
+#[tauri::command]
 fn report_material_usage(
     state: State<'_, DbState>,
     from: String,
@@ -690,6 +700,7 @@ pub fn run() {
             record_waste,
             report_waste,
             list_orders,
+            update_order_payment_method,
             record_expense,
             update_expense,
             delete_expense,

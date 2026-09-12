@@ -582,6 +582,7 @@ export interface OrderHistory {
   order_number: number;
   order_type: string;
   table_id: string | null;
+  table_name?: string | null;
   payment_method: string | null;
   subtotal: number;
   discount: number;
@@ -597,6 +598,23 @@ export interface OrderHistory {
 /** Paid invoices within a UTC datetime range, newest first, with their lines. */
 export async function listOrders(fromIso: string, toIso: string): Promise<OrderHistory[]> {
   return await invoke<OrderHistory[]>("list_orders", { from: fromIso, to: toIso });
+}
+
+export interface UpdatePaymentMethodResult {
+  order_id: string;
+  payment_method: string;
+  updated_shift?: any;
+}
+
+/** Update the payment method for a paid order, recalculating shift aggregates. */
+export async function updateOrderPaymentMethod(
+  orderId: string,
+  paymentMethod: string
+): Promise<UpdatePaymentMethodResult> {
+  return await invoke<UpdatePaymentMethodResult>("update_order_payment_method", {
+    orderId,
+    paymentMethod,
+  });
 }
 
 /** Persist an expense record (also queryable by date for reports). */

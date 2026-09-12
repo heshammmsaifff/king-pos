@@ -15,6 +15,8 @@ interface Props {
   currentShiftId?: string | null;
   /** Tables/rooms, to show a friendly name (instead of the raw id) on reprint. */
   spaces?: api.TableRoom[];
+  /** Callback when a payment method update changes the active shift's financial aggregates. */
+  onShiftUpdated?: (shift: any) => void;
   onClose: () => void;
 }
 
@@ -24,6 +26,13 @@ const METHOD_FILTERS: { key: string; label: string }[] = [
   { key: "visa", label: "فيزا" },
   { key: "instapay", label: "انستا باي" },
   { key: "vodafone_cash", label: "فودافون كاش" },
+];
+
+const AVAILABLE_PAYMENT_METHODS: { key: api.PaymentMethod; label: string; icon: string }[] = [
+  { key: "cash", label: "نقدي", icon: "💵" },
+  { key: "visa", label: "فيزا", icon: "💳" },
+  { key: "instapay", label: "انستا باي", icon: "⚡" },
+  { key: "vodafone_cash", label: "فودافون كاش", icon: "📱" },
 ];
 
 function ymd(d: Date): string {
@@ -37,8 +46,18 @@ const th: React.CSSProperties = { padding: "9px", textAlign: "right", color: "va
 const td: React.CSSProperties = { padding: "9px", textAlign: "right", fontSize: "0.85rem" };
 
 /** All paid invoices in one place: filter by date, open one to see its lines,
- *  and reprint it. Available to the cashier (not only Admin). */
-export const InvoiceHistoryModal: React.FC<Props> = ({ restaurantName, taxEnabled, taxRate, printerName, shifts = [], currentShiftId = null, spaces = [], onClose }) => {
+ *  reprint it, or edit payment method for the current shift. Available to the cashier. */
+export const InvoiceHistoryModal: React.FC<Props> = ({
+  restaurantName,
+  taxEnabled,
+  taxRate,
+  printerName,
+  shifts = [],
+  currentShiftId = null,
+  spaces = [],
+  onShiftUpdated,
+  onClose,
+}) => {
   const spaceName = (id: string | null) => (id ? spaces.find((s) => s.id === id)?.name || id : undefined);
   const today = ymd(new Date());
   const [fromDate, setFromDate] = useState<string>(today);
@@ -50,7 +69,18 @@ export const InvoiceHistoryModal: React.FC<Props> = ({ restaurantName, taxEnable
   // Default to the current shift when there is one, otherwise all shifts.
   const [shiftFilter, setShiftFilter] = useState<string>(currentShiftId || "all");
 
+  // Payment method editing modal state
+  const [editingOrder, setEditingOrder] = useState<api.OrderHistory | null>(null);
+  const [selectedMethod, setSelectedMethod] = useState<string>("cash");
+  const [savingMethod, setSavingMethod] = useState<boolean>(false);
+
   const seqOf = (id: string | null) => shifts.find((s) => s.id === id)?.seq;
+
+  const getTableDisplay = (o: api.OrderHistory) => {
+    if (o.table_name) return o.table_name;
+    if (o.table_id) return spaceName(o.table_id) || o.table_id;
+    return o.order_type === "takeaway" ? "تيك أواي" : "—";
+  };
 
   const filtered = orders.filter((o) => {
     if (shiftFilter !== "all" && o.shift_id !== shiftFilter) return false;
@@ -118,11 +148,49 @@ export const InvoiceHistoryModal: React.FC<Props> = ({ restaurantName, taxEnable
       });
   };
 
+  const handleOpenEditPayment = (o: api.OrderHistory) => {
+    setEditingOrder(o);
+    setSelectedMethod(o.payment_method || "cash");
+  };
+
+  const handleSavePaymentMethod = async () => {
+    if (!editingOrder) return;
+    if (editingOrder.payment_method === selectedMethod) {
+      toast("لم يتم تغيير طريقة الدفع.");
+      setEditingOrder(null);
+      return;
+    }
+
+    setSavingMethod(true);
+    try {
+      const result = await api.updateOrderPaymentMethod(editingOrder.id, selectedMethod);
+      // Update order in local state
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === editingOrder.id ? { ...o, payment_method: selectedMethod } : o
+        )
+      );
+      // Inform parent app to update current shift financial totals
+      if (result.updated_shift && onShiftUpdated) {
+        onShiftUpdated(result.updated_shift);
+      }
+      toast.success(
+        `تم تعديل طريقة الدفع للفاتورة #${editingOrder.order_number} إلى "${api.paymentMethodLabel(selectedMethod)}" بنجاح.`
+      );
+      setEditingOrder(null);
+    } catch (e) {
+      console.error("Error updating payment method:", e);
+      toast.error("تعذّر تعديل طريقة الدفع.");
+    } finally {
+      setSavingMethod(false);
+    }
+  };
+
   const totalSum = filtered.reduce((s, o) => s + Number(o.total || 0), 0);
 
   return (
     <div className="modal-overlay" style={{ zIndex: 999 }} onClick={onClose}>
-      <div className="modal-content" style={{ maxWidth: "760px", width: "95%", maxHeight: "92vh", display: "flex", flexDirection: "column" }} onClick={(e) => e.stopPropagation()}>
+      <div className="modal-content" style={{ maxWidth: "820px", width: "95%", maxHeight: "92vh", display: "flex", flexDirection: "column" }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header" style={{ backgroundColor: "var(--bg-tertiary)" }}>
           <h3 className="modal-title">سجل الفواتير</h3>
           <button className="modal-close" onClick={onClose}>×</button>
@@ -177,6 +245,7 @@ export const InvoiceHistoryModal: React.FC<Props> = ({ restaurantName, taxEnable
                   <tr style={{ borderBottom: "2px solid var(--border-color)" }}>
                     <th style={th}>رقم</th>
                     <th style={th}>التوقيت</th>
+                    <th style={th}>الطاولة</th>
                     <th style={th}>الكاشير</th>
                     <th style={th}>الدفع</th>
                     <th style={th}>الإجمالي</th>
@@ -186,26 +255,57 @@ export const InvoiceHistoryModal: React.FC<Props> = ({ restaurantName, taxEnable
                 <tbody>
                   {filtered.map((o) => (
                     <React.Fragment key={o.id}>
-                      <tr style={{ borderBottom: "1px solid var(--border-color)", cursor: "pointer" }} onClick={() => setOpenId(openId === o.id ? null : o.id)}>
+                      <tr
+                        style={{
+                          borderBottom: "1px solid var(--border-color)",
+                          cursor: "pointer",
+                          backgroundColor: openId === o.id ? "var(--bg-secondary)" : undefined,
+                        }}
+                        onClick={() => setOpenId(openId === o.id ? null : o.id)}
+                      >
                         <td style={{ ...td, fontWeight: "bold" }}>#{o.order_number}</td>
                         <td style={{ ...td, direction: "ltr", textAlign: "right", fontSize: "0.78rem" }}>{new Date(o.created_at).toLocaleString("ar-EG")}</td>
+                        <td style={{ ...td, color: o.table_id ? "var(--accent-color)" : "var(--text-secondary)" }}>
+                          {getTableDisplay(o)}
+                        </td>
                         <td style={td}>{o.cashier || "—"}</td>
-                        <td style={td}>{api.paymentMethodLabel(o.payment_method)}</td>
+                        <td style={td}>
+                          <span style={{
+                            padding: "2px 8px",
+                            borderRadius: "12px",
+                            fontSize: "0.78rem",
+                            backgroundColor: o.payment_method === "cash" ? "rgba(34, 197, 94, 0.12)" : "rgba(56, 189, 248, 0.12)",
+                            color: o.payment_method === "cash" ? "var(--success-color)" : "#0284c7",
+                            fontWeight: 500,
+                          }}>
+                            {api.paymentMethodLabel(o.payment_method)}
+                          </span>
+                        </td>
                         <td style={{ ...td, fontWeight: "bold" }}>{money(o.total)} ج.م</td>
                         <td style={{ ...td, textAlign: "left" }}>
-                          <button
-                            className="btn-secondary"
-                            style={{ padding: "5px 12px", fontSize: "0.8rem" }}
-                            onClick={(e) => { e.stopPropagation(); reprint(o); }}
-                          >
-                            إعادة طباعة
-                          </button>
+                          <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                            <button
+                              className="btn-secondary"
+                              style={{ padding: "5px 10px", fontSize: "0.78rem" }}
+                              onClick={(e) => { e.stopPropagation(); reprint(o); }}
+                              title="إعادة طباعة الفاتورة"
+                            >
+                              🖨️ طباعة
+                            </button>
+                            <span style={{ fontSize: "0.75rem", color: "var(--text-secondary)", transition: "transform 0.2s", display: "inline-block", transform: openId === o.id ? "rotate(180deg)" : "rotate(0deg)" }}>
+                              ▼
+                            </span>
+                          </div>
                         </td>
                       </tr>
                       {openId === o.id && (
                         <tr>
-                          <td colSpan={6} style={{ padding: "0 9px 12px" }}>
-                            <div style={{ backgroundColor: "var(--bg-primary)", borderRadius: "var(--radius-md)", padding: "12px" }}>
+                          <td colSpan={7} style={{ padding: "0 9px 12px" }}>
+                            <div style={{ backgroundColor: "var(--bg-primary)", borderRadius: "var(--radius-md)", padding: "14px", border: "1px solid var(--border-color)" }}>
+                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", borderBottom: "1px solid var(--border-color)", paddingBottom: "6px" }}>
+                                <span style={{ fontSize: "0.82rem", fontWeight: "bold", color: "var(--text-secondary)" }}>تفاصيل الفاتورة #{o.order_number}</span>
+                                <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>الطاولة: <strong>{getTableDisplay(o)}</strong></span>
+                              </div>
                               {o.items.map((it, i) => (
                                 <div key={i} style={{ display: "flex", justifyContent: "space-between", fontSize: "0.85rem", padding: "3px 0" }}>
                                   <span>{it.product_name} × {it.quantity}{it.notes ? ` (${it.notes})` : ""}</span>
@@ -226,6 +326,53 @@ export const InvoiceHistoryModal: React.FC<Props> = ({ restaurantName, taxEnable
                                 <span>الإجمالي</span>
                                 <span>{money(o.total)} ج.م</span>
                               </div>
+
+                              {/* Invoice Actions bar */}
+                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "12px", paddingTop: "10px", borderTop: "1px solid var(--border-color)", flexWrap: "wrap", gap: "8px" }}>
+                                <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                                  {/* Show edit payment method ONLY for invoices of the currently running shift */}
+                                  {Boolean(currentShiftId && o.shift_id === currentShiftId) ? (
+                                    <button
+                                      className="btn-primary"
+                                      style={{
+                                        padding: "6px 14px",
+                                        fontSize: "0.82rem",
+                                        display: "inline-flex",
+                                        alignItems: "center",
+                                        gap: "6px",
+                                        backgroundColor: "#2563eb",
+                                      }}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleOpenEditPayment(o);
+                                      }}
+                                    >
+                                      <span>💳</span>
+                                      <span>تعديل طريقة الدفع</span>
+                                    </button>
+                                  ) : (
+                                    <span style={{ fontSize: "0.75rem", color: "var(--text-secondary)" }}>
+                                      🔒 فاتورة من وردية سابقة (غير قابلة لتعديل طريقة الدفع)
+                                    </span>
+                                  )}
+
+                                  <button
+                                    className="btn-secondary"
+                                    style={{ padding: "6px 14px", fontSize: "0.82rem", display: "inline-flex", alignItems: "center", gap: "6px" }}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      reprint(o);
+                                    }}
+                                  >
+                                    <span>🖨️</span>
+                                    <span>إعادة طباعة الفاتورة</span>
+                                  </button>
+                                </div>
+
+                                <div style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
+                                  طريقة الدفع المسجلة: <strong style={{ color: "var(--text-primary)" }}>{api.paymentMethodLabel(o.payment_method)}</strong>
+                                </div>
+                              </div>
                             </div>
                           </td>
                         </tr>
@@ -233,7 +380,7 @@ export const InvoiceHistoryModal: React.FC<Props> = ({ restaurantName, taxEnable
                     </React.Fragment>
                   ))}
                   {filtered.length === 0 && (
-                    <tr><td style={{ ...td, textAlign: "center", color: "var(--text-secondary)" }} colSpan={6}>لا توجد فواتير مطابقة.</td></tr>
+                    <tr><td style={{ ...td, textAlign: "center", color: "var(--text-secondary)" }} colSpan={7}>لا توجد فواتير مطابقة.</td></tr>
                   )}
                 </tbody>
               </table>
@@ -245,6 +392,112 @@ export const InvoiceHistoryModal: React.FC<Props> = ({ restaurantName, taxEnable
           <button className="btn-secondary" onClick={onClose}>إغلاق</button>
         </div>
       </div>
+
+      {/* Edit Payment Method Dialog */}
+      {editingOrder && (
+        <div
+          className="modal-overlay"
+          style={{ zIndex: 10000, backgroundColor: "rgba(0,0,0,0.65)" }}
+          onClick={() => !savingMethod && setEditingOrder(null)}
+        >
+          <div
+            className="modal-content"
+            style={{ maxWidth: "440px", width: "95%", backgroundColor: "var(--bg-secondary)", borderRadius: "var(--radius-lg)", boxShadow: "0 20px 25px -5px rgba(0,0,0,0.5)" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header" style={{ backgroundColor: "var(--bg-tertiary)" }}>
+              <h3 className="modal-title" style={{ fontSize: "1rem" }}>
+                💳 تعديل طريقة الدفع — فاتورة #{editingOrder.order_number}
+              </h3>
+              <button
+                className="modal-close"
+                disabled={savingMethod}
+                onClick={() => setEditingOrder(null)}
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="modal-body" style={{ padding: "16px", display: "flex", flexDirection: "column", gap: "14px" }}>
+              <div style={{ backgroundColor: "var(--bg-primary)", padding: "12px", borderRadius: "var(--radius-md)", fontSize: "0.85rem", border: "1px solid var(--border-color)" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "6px" }}>
+                  <span style={{ color: "var(--text-secondary)" }}>رقم الفاتورة:</span>
+                  <strong>#{editingOrder.order_number}</strong>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "6px" }}>
+                  <span style={{ color: "var(--text-secondary)" }}>الطاولة:</span>
+                  <strong>{getTableDisplay(editingOrder)}</strong>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "6px" }}>
+                  <span style={{ color: "var(--text-secondary)" }}>الإجمالي:</span>
+                  <strong style={{ color: "var(--success-color)", fontSize: "0.95rem" }}>{money(editingOrder.total)} ج.م</strong>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between" }}>
+                  <span style={{ color: "var(--text-secondary)" }}>طريقة الدفع الحالية:</span>
+                  <strong style={{ color: "var(--accent-color)" }}>{api.paymentMethodLabel(editingOrder.payment_method)}</strong>
+                </div>
+              </div>
+
+              <div>
+                <label style={{ display: "block", marginBottom: "8px", fontSize: "0.85rem", fontWeight: "bold", color: "var(--text-secondary)" }}>
+                  اختر طريقة الدفع الجديدة:
+                </label>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+                  {AVAILABLE_PAYMENT_METHODS.map((m) => {
+                    const isSelected = selectedMethod === m.key;
+                    return (
+                      <button
+                        key={m.key}
+                        type="button"
+                        onClick={() => setSelectedMethod(m.key)}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "8px",
+                          padding: "12px 14px",
+                          borderRadius: "var(--radius-md)",
+                          border: isSelected ? "2px solid #2563eb" : "1px solid var(--border-color)",
+                          backgroundColor: isSelected ? "rgba(37, 99, 235, 0.15)" : "var(--bg-tertiary)",
+                          color: "var(--text-primary)",
+                          cursor: "pointer",
+                          fontWeight: isSelected ? "bold" : "normal",
+                          transition: "all 0.15s ease",
+                        }}
+                      >
+                        <span style={{ fontSize: "1.2rem" }}>{m.icon}</span>
+                        <span style={{ fontSize: "0.9rem" }}>{m.label}</span>
+                        {isSelected && <span style={{ marginRight: "auto", color: "#2563eb", fontWeight: "bold" }}>✓</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <p style={{ margin: 0, fontSize: "0.78rem", color: "var(--text-secondary)", lineHeight: 1.4 }}>
+                💡 سيتم تحديث تقارير الوردية وإيرادات الكاش والإلكتروني تلقائياً في كافة السجلات فور الحفظ.
+              </p>
+            </div>
+
+            <div className="modal-footer" style={{ display: "flex", justifyContent: "flex-end", gap: "10px", padding: "12px 16px" }}>
+              <button
+                className="btn-secondary"
+                disabled={savingMethod}
+                onClick={() => setEditingOrder(null)}
+              >
+                إلغاء
+              </button>
+              <button
+                className="btn-primary"
+                style={{ backgroundColor: "#2563eb" }}
+                disabled={savingMethod}
+                onClick={handleSavePaymentMethod}
+              >
+                {savingMethod ? "...جارِ الحفظ" : "حفظ التعديل"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

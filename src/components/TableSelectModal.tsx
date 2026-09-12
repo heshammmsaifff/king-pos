@@ -47,7 +47,14 @@ export const TableSelectModal: React.FC<TableSelectModalProps> = ({
       <div className="modal-content" style={{ maxWidth: "720px" }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h3 className="modal-title">خريطة الطاولات والغرف</h3>
-          <button className="modal-close" onClick={onClose}>×</button>
+          <button
+            className="modal-close"
+            onClick={onClose}
+            title="إغلاق النافذة"
+            style={{ fontSize: "1.4rem", fontWeight: "bold" }}
+          >
+            ×
+          </button>
         </div>
 
         <div className="modal-body">
@@ -219,8 +226,20 @@ export const TableSelectModal: React.FC<TableSelectModalProps> = ({
         </div>
 
         <div className="modal-footer" style={{ justifyContent: "center" }}>
-          <button className="btn-secondary" onClick={onClose} style={{ maxWidth: "200px" }}>
-            إغلاق النافذة
+          <button
+            className="btn-secondary"
+            onClick={onClose}
+            style={{
+              padding: "8px 28px",
+              fontSize: "0.9rem",
+              fontWeight: "bold",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "6px",
+            }}
+          >
+            <span>✕</span>
+            <span>إغلاق النافذة</span>
           </button>
         </div>
       </div>

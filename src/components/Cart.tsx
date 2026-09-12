@@ -131,6 +131,49 @@ export const Cart: React.FC<CartProps> = ({
         </div>
       </div>
 
+      {/* Active Table indicator with clear Close button */}
+      {currentTable && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: "8px 12px",
+            backgroundColor: "rgba(239, 68, 68, 0.08)",
+            border: "1px solid rgba(239, 68, 68, 0.25)",
+            borderRadius: "var(--radius-md)",
+            marginTop: "6px",
+          }}
+        >
+          <span style={{ fontSize: "0.85rem", fontWeight: "bold", color: "var(--text-primary)", display: "flex", alignItems: "center", gap: "5px" }}>
+            <span>{isRoom ? "🎮" : "🪑"}</span>
+            <span>{currentTable}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => onSetOrderType("takeaway")}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "4px",
+              backgroundColor: "#ef4444",
+              color: "white",
+              border: "none",
+              borderRadius: "5px",
+              padding: "4px 10px",
+              fontSize: "0.78rem",
+              fontWeight: "bold",
+              cursor: "pointer",
+              boxShadow: "0 1px 2px rgba(0,0,0,0.1)",
+            }}
+            title="إغلاق الطاولة والعودة للتيك أواي"
+          >
+            <span>✕</span>
+            <span>إغلاق الطاولة</span>
+          </button>
+        </div>
+      )}
+
       {/* Cart Items list */}
       <div className="cart-items-container">
         {items.length === 0 ? (

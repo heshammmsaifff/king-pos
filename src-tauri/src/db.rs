@@ -1659,18 +1659,36 @@ pub fn report_material_usage(conn: &Connection, from: &str, to: &str) -> DbResul
 /// its line items embedded — the single place the cashier reviews and reprints
 /// past invoices.
 pub fn list_orders(conn: &Connection, from: &str, to: &str) -> DbResult<Vec<serde_json::Value>> {
-    let orders: Vec<(String, i64, String, Option<String>, Option<String>, f64, f64, f64, f64, f64, Option<String>, String, Option<String>)> = {
+    let orders: Vec<(
+        String,
+        i64,
+        String,
+        Option<String>,
+        Option<String>,
+        f64,
+        f64,
+        f64,
+        f64,
+        f64,
+        Option<String>,
+        String,
+        Option<String>,
+        Option<String>,
+    )> = {
         let mut s = conn.prepare(
-            "SELECT id, order_number, type, table_id, payment_method, subtotal, discount, tax, total,
-                    room_charge, cashier, created_at, shift_id
-             FROM orders WHERE status='paid' AND created_at >= ?1 AND created_at <= ?2
-             ORDER BY created_at DESC",
+            "SELECT o.id, o.order_number, o.type, o.table_id, o.payment_method, o.subtotal, o.discount, o.tax, o.total,
+                    o.room_charge, o.cashier, o.created_at, o.shift_id, tr.name
+             FROM orders o
+             LEFT JOIN tables_and_rooms tr ON tr.id = o.table_id
+             WHERE o.status='paid' AND o.created_at >= ?1 AND o.created_at <= ?2
+             ORDER BY o.created_at DESC",
         )?;
         let v = s
             .query_map(params![from, to], |r| {
                 Ok((
                     r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?,
-                    r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?, r.get(12)?,
+                    r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?,
+                    r.get(10)?, r.get(11)?, r.get(12)?, r.get(13)?,
                 ))
             })?
             .collect::<DbResult<Vec<_>>>();
@@ -1678,7 +1696,7 @@ pub fn list_orders(conn: &Connection, from: &str, to: &str) -> DbResult<Vec<serd
     }?;
 
     let mut out = Vec::with_capacity(orders.len());
-    for (id, number, otype, table_id, method, subtotal, discount, tax, total, room_charge, cashier, created_at, shift_id) in orders {
+    for (id, number, otype, table_id, method, subtotal, discount, tax, total, room_charge, cashier, created_at, shift_id, table_name) in orders {
         let items: Vec<serde_json::Value> = {
             let mut s = conn.prepare(
                 "SELECT product_name, quantity, price, destination, notes
@@ -1703,6 +1721,7 @@ pub fn list_orders(conn: &Connection, from: &str, to: &str) -> DbResult<Vec<serd
             "order_number": number,
             "order_type": otype,
             "table_id": table_id,
+            "table_name": table_name,
             "payment_method": method,
             "subtotal": subtotal,
             "discount": discount,
@@ -1717,3 +1736,90 @@ pub fn list_orders(conn: &Connection, from: &str, to: &str) -> DbResult<Vec<serd
     }
     Ok(out)
 }
+
+/// Update the payment method for an order and recalculate active shift totals.
+pub fn update_order_payment_method(
+    conn: &Connection,
+    order_id: &str,
+    new_method: &str,
+) -> DbResult<serde_json::Value> {
+    // 1. Fetch current order
+    let (old_method, total, shift_id, source): (Option<String>, f64, Option<String>, Option<String>) = conn.query_row(
+        "SELECT payment_method, total, shift_id, source FROM orders WHERE id = ?1",
+        [order_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )?;
+
+    let old_method_str = old_method.unwrap_or_else(|| "cash".to_string());
+    let source_str = source.unwrap_or_else(|| "cashier".to_string());
+
+    // 2. Update orders table
+    conn.execute(
+        "UPDATE orders SET payment_method = ?1 WHERE id = ?2",
+        params![new_method, order_id],
+    )?;
+
+    // 3. If there is a shift_id, adjust the shift totals in SQLite shifts table
+    let mut updated_shift_json: Option<serde_json::Value> = None;
+    if let Some(s_id) = &shift_id {
+        let shift_payload: Option<String> = conn
+            .query_row(
+                "SELECT payload FROM shifts WHERE id = ?1",
+                [s_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+
+        if let Some(raw_payload) = shift_payload {
+            if let Ok(mut shift) = serde_json::from_str::<serde_json::Value>(&raw_payload) {
+                let old_is_cash = old_method_str == "cash";
+                let new_is_cash = new_method == "cash";
+
+                if old_is_cash != new_is_cash {
+                    let old_cash = shift.get("totalSalesCash").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    let old_card = shift.get("totalSalesCard").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    let old_cap = shift.get("captainTakeaway").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    let old_cap_card = shift.get("captainTakeawayCard").and_then(|v| v.as_f64()).unwrap_or(0.0);
+
+                    if old_is_cash && !new_is_cash {
+                        // Moving from cash to electronic (card/visa/instapay/vodafone_cash)
+                        if source_str == "cashier" {
+                            shift["totalSalesCash"] = serde_json::json!((old_cash - total).max(0.0));
+                            shift["totalSalesCard"] = serde_json::json!(old_card + total);
+                        } else {
+                            // captain takeaway
+                            shift["captainTakeaway"] = serde_json::json!((old_cap - total).max(0.0));
+                            shift["captainTakeawayCard"] = serde_json::json!(old_cap_card + total);
+                            shift["totalSalesCard"] = serde_json::json!(old_card + total);
+                        }
+                    } else if !old_is_cash && new_is_cash {
+                        // Moving from electronic to cash
+                        if source_str == "cashier" {
+                            shift["totalSalesCard"] = serde_json::json!((old_card - total).max(0.0));
+                            shift["totalSalesCash"] = serde_json::json!(old_cash + total);
+                        } else {
+                            // captain takeaway
+                            shift["totalSalesCard"] = serde_json::json!((old_card - total).max(0.0));
+                            shift["captainTakeawayCard"] = serde_json::json!((old_cap_card - total).max(0.0));
+                            shift["captainTakeaway"] = serde_json::json!(old_cap + total);
+                        }
+                    }
+
+                    let new_payload = shift.to_string();
+                    conn.execute(
+                        "UPDATE shifts SET payload = ?1 WHERE id = ?2",
+                        params![new_payload, s_id],
+                    )?;
+                }
+                updated_shift_json = Some(shift);
+            }
+        }
+    }
+
+    Ok(serde_json::json!({
+        "order_id": order_id,
+        "payment_method": new_method,
+        "updated_shift": updated_shift_json,
+    }))
+}
+
