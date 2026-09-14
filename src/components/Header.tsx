@@ -3,7 +3,6 @@ import React, { useState, useEffect } from "react";
 interface HeaderProps {
   operatorName: string;
   currentTable: string | null;
-  onClearTable: () => void;
   onShowTables: () => void;
   occupiedTablesCount: number;
   onShowInventory: () => void;
@@ -16,14 +15,12 @@ interface HeaderProps {
   onShowExpensesList: () => void;
   onShowInvoices: () => void;
   onShowWaste: () => void;
-  onShowRooms?: () => void;
   occupiedRoomsCount: number;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   operatorName,
   currentTable,
-  onClearTable,
   onShowTables,
   occupiedTablesCount,
   onShowInventory,
@@ -193,49 +190,25 @@ export const Header: React.FC<HeaderProps> = ({
             خروج
           </button>
         </div>
-        {currentTable && (
+        {typeof currentTable === "string" && currentTable.trim().length > 0 && (
           <div
             className="table-select-badge"
             style={{
               display: "flex",
               alignItems: "center",
-              gap: "10px",
-              fontSize: "0.9rem",
-              padding: "4px 8px 4px 12px",
+              gap: "8px",
+              fontSize: "0.88rem",
+              padding: "5px 14px",
               backgroundColor: "rgba(59, 130, 246, 0.12)",
-              border: "1.5px solid var(--accent-color)",
-              borderRadius: "var(--radius-md)",
+              border: "1px solid rgba(59, 130, 246, 0.35)",
+              borderRadius: "9999px",
+              color: "var(--text-primary)",
+              boxShadow: "0 2px 4px rgba(0, 0, 0, 0.1)",
             }}
+            title={`الطاولة المحددة: ${currentTable}`}
           >
-            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-              <span style={{ fontSize: "1rem" }}>🪑</span>
-              <span style={{ fontWeight: "bold", color: "var(--text-primary)" }}>{currentTable}</span>
-            </div>
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                onClearTable();
-              }}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "4px",
-                backgroundColor: "#ef4444",
-                color: "white",
-                border: "none",
-                borderRadius: "6px",
-                padding: "4px 10px",
-                fontSize: "0.8rem",
-                fontWeight: "bold",
-                cursor: "pointer",
-                boxShadow: "0 1px 2px rgba(0,0,0,0.15)",
-                transition: "background-color 0.15s ease",
-              }}
-              title="إغلاق الطاولة والعودة للسفري"
-            >
-              <span style={{ fontSize: "0.85rem", lineHeight: 1 }}>✕</span>
-              <span>إغلاق الطاولة</span>
-            </button>
+            <span style={{ fontSize: "1rem" }}>🪑</span>
+            <span style={{ fontWeight: "bold" }}>{currentTable}</span>
           </div>
         )}
       </div>

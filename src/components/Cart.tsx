@@ -22,6 +22,8 @@ interface CartProps {
   roomTimeCharge?: number;
   orderNote?: string;
   onOrderNoteChange?: (note: string) => void;
+  onCloseTable?: () => void;
+  hasUnconfirmed?: boolean;
   onSetOrderType: (type: "dine_in" | "takeaway") => void;
   onUpdateQuantity: (productId: string, delta: number) => void;
   onRemoveItem: (productId: string) => void;
@@ -50,6 +52,8 @@ export const Cart: React.FC<CartProps> = ({
   roomElapsedSeconds = 0,
   roomTimeCharge = 0,
   orderNote = "",
+  hasUnconfirmed = false,
+  onCloseTable,
   onOrderNoteChange,
   onSetOrderType,
   onUpdateQuantity,
@@ -131,7 +135,7 @@ export const Cart: React.FC<CartProps> = ({
         </div>
       </div>
 
-      {/* Active Table indicator with clear Close button */}
+      {/* Active Table indicator with sleek Close button */}
       {currentTable && (
         <div
           style={{
@@ -139,36 +143,74 @@ export const Cart: React.FC<CartProps> = ({
             alignItems: "center",
             justifyContent: "space-between",
             padding: "8px 12px",
-            backgroundColor: "rgba(239, 68, 68, 0.08)",
-            border: "1px solid rgba(239, 68, 68, 0.25)",
-            borderRadius: "var(--radius-md)",
+            backgroundColor: "var(--bg-secondary, #1a1a24)",
+            border: "1px solid var(--border-color, rgba(255, 255, 255, 0.1))",
+            borderRadius: "var(--radius-md, 8px)",
             marginTop: "6px",
+            boxShadow: "0 2px 5px rgba(0,0,0,0.15)",
           }}
         >
-          <span style={{ fontSize: "0.85rem", fontWeight: "bold", color: "var(--text-primary)", display: "flex", alignItems: "center", gap: "5px" }}>
-            <span>{isRoom ? "🎮" : "🪑"}</span>
-            <span>{currentTable}</span>
-          </span>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <span
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                width: "28px",
+                height: "28px",
+                borderRadius: "6px",
+                backgroundColor: isRoom ? "rgba(168, 85, 247, 0.15)" : "rgba(59, 130, 246, 0.15)",
+                fontSize: "1rem",
+              }}
+            >
+              {isRoom ? "🎮" : "🪑"}
+            </span>
+            <div style={{ display: "flex", flexDirection: "column", gap: "1px" }}>
+              <span style={{ fontSize: "0.88rem", fontWeight: "bold", color: "var(--text-primary)" }}>
+                {typeof currentTable === "string" ? currentTable : ""}
+              </span>
+              {hasUnconfirmed && (
+                <span style={{ fontSize: "0.7rem", color: "#f59e0b", fontWeight: "bold" }}>
+                  ● أصناف غير مؤكدة
+                </span>
+              )}
+            </div>
+          </div>
+
           <button
             type="button"
-            onClick={() => onSetOrderType("takeaway")}
+            onClick={onCloseTable ? onCloseTable : () => onSetOrderType("takeaway")}
             style={{
               display: "inline-flex",
               alignItems: "center",
-              gap: "4px",
-              backgroundColor: "#ef4444",
-              color: "white",
-              border: "none",
-              borderRadius: "5px",
-              padding: "4px 10px",
+              gap: "6px",
+              backgroundColor: "rgba(239, 68, 68, 0.1)",
+              color: "#f87171",
+              border: "1px solid rgba(239, 68, 68, 0.3)",
+              borderRadius: "6px",
+              padding: "5px 12px",
               fontSize: "0.78rem",
               fontWeight: "bold",
               cursor: "pointer",
-              boxShadow: "0 1px 2px rgba(0,0,0,0.1)",
+              transition: "all 0.18s ease",
             }}
-            title="إغلاق الطاولة والعودة للتيك أواي"
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = "#ef4444";
+              e.currentTarget.style.color = "#ffffff";
+              e.currentTarget.style.borderColor = "#ef4444";
+              e.currentTarget.style.transform = "translateY(-1px)";
+              e.currentTarget.style.boxShadow = "0 3px 8px rgba(239, 68, 68, 0.35)";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = "rgba(239, 68, 68, 0.1)";
+              e.currentTarget.style.color = "#f87171";
+              e.currentTarget.style.borderColor = "rgba(239, 68, 68, 0.3)";
+              e.currentTarget.style.transform = "none";
+              e.currentTarget.style.boxShadow = "none";
+            }}
+            title="إغلاق الطاولة والعودة للسفري"
           >
-            <span>✕</span>
+            <span style={{ fontSize: "0.85rem", lineHeight: 1 }}>✕</span>
             <span>إغلاق الطاولة</span>
           </button>
         </div>
@@ -417,7 +459,7 @@ export const Cart: React.FC<CartProps> = ({
 
           <div className="cart-footer">
             <div className="cart-actions" style={{ padding: 0 }}>
-              <button className="btn-secondary" onClick={onHoldOrder} disabled={items.length === 0}>
+              <button className="btn-secondary" onClick={() => onHoldOrder()} disabled={items.length === 0}>
                 حفظ وتعليق
               </button>
               <button className="btn-primary" onClick={onPay}>

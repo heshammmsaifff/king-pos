@@ -993,6 +993,7 @@ function App() {
   const [showInventoryModal, setShowInventoryModal] = useState<boolean>(false);
   const [showCancelOrderModal, setShowCancelOrderModal] = useState<boolean>(false);
   const [showUnconfirmedModal, setShowUnconfirmedModal] = useState<boolean>(false);
+  const [pendingTargetTableId, setPendingTargetTableId] = useState<string | null>(null);
   const [showRoomCopyModal, setShowRoomCopyModal] = useState<boolean>(false);
   const [cancelItemTarget, setCancelItemTarget] = useState<{
     productId: string;
@@ -1981,53 +1982,6 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
     }
   };
 
-  // Select a table and load its order
-  const handleSelectTable = (tableId: string) => {
-    let updatedTableOrders = { ...tableOrders };
-    if (currentTable) {
-      if (cartItems.length > 0) {
-        updatedTableOrders[currentTable] = cartItems;
-      } else {
-        delete updatedTableOrders[currentTable];
-      }
-    }
-
-    setCurrentTable(tableId);
-    setOrderType("dine_in");
-    setOrderNote("");
-
-    const targetOrder = updatedTableOrders[tableId] || [];
-    setCartItems(targetOrder);
-    setSavedItems(JSON.parse(JSON.stringify(targetOrder)));
-
-    setTableOrders(updatedTableOrders);
-    localStorage.setItem("table_orders", JSON.stringify(updatedTableOrders));
-  };
-  // Keep the ref pointing at the latest handleSelectTable for event listeners.
-  handleSelectTableRef.current = handleSelectTable;
-
-  // Clear current table (Exit to Takeaway mode)
-  const handleClearTable = () => {
-    let updatedTableOrders = { ...tableOrders };
-    if (currentTable) {
-      if (savedItems.length > 0) {
-        updatedTableOrders[currentTable] = savedItems;
-      } else if (cartItems.length > 0) {
-        updatedTableOrders[currentTable] = cartItems;
-      } else {
-        delete updatedTableOrders[currentTable];
-      }
-    }
-    setTableOrders(updatedTableOrders);
-    localStorage.setItem("table_orders", JSON.stringify(updatedTableOrders));
-
-    setCurrentTable(null);
-    setOrderType("takeaway");
-    setCartItems([]);
-    setSavedItems([]);
-    setOrderNote("");
-  };
-
   // Inspect if current table has unconfirmed changes
   const getUnconfirmedOrderDetails = () => {
     const unconfirmedItems: { name: string; quantity: number; price: number; destination: string }[] = [];
@@ -2058,6 +2012,68 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
     };
   };
 
+  // Directly select and load a table into state
+  const doSelectTable = (tableId: string, ordersMap?: Record<string, CartItem[]>) => {
+    if (typeof tableId !== "string" || !tableId.trim()) {
+      console.warn("doSelectTable received invalid tableId:", tableId);
+      return;
+    }
+    const cleanId = tableId.trim();
+    setCurrentTable(cleanId);
+    setOrderType("dine_in");
+    setOrderNote("");
+
+    const map = ordersMap || tableOrders;
+    const targetOrder = map[cleanId] || [];
+    setCartItems(targetOrder.map((i) => ({ ...i })));
+    setSavedItems(targetOrder.map((i) => ({ ...i })));
+  };
+
+  // Select a table and load its order (prompts if unconfirmed changes exist on current table)
+  const handleSelectTable = (tableId: string) => {
+    // 1. If clicking the currently active table, keep working cart and saved items intact!
+    if (currentTable === tableId) {
+      setShowTableSelectModal(false);
+      return;
+    }
+
+    // 2. If current table has unconfirmed changes, prompt before switching
+    if (currentTable) {
+      const { hasChanges } = getUnconfirmedOrderDetails();
+      if (hasChanges) {
+        setPendingTargetTableId(tableId);
+        setShowTableSelectModal(false);
+        setShowUnconfirmedModal(true);
+        return;
+      }
+    }
+
+    setShowTableSelectModal(false);
+    doSelectTable(tableId);
+  };
+  // Keep the ref pointing at the latest handleSelectTable for event listeners.
+  handleSelectTableRef.current = handleSelectTable;
+
+  // Clear current table (Exit to Takeaway mode)
+  const handleClearTable = () => {
+    let updatedTableOrders = { ...tableOrders };
+    if (currentTable) {
+      if (savedItems.length > 0) {
+        updatedTableOrders[currentTable] = savedItems;
+      } else {
+        delete updatedTableOrders[currentTable];
+      }
+    }
+    setTableOrders(updatedTableOrders);
+    localStorage.setItem("table_orders", JSON.stringify(updatedTableOrders));
+
+    setCurrentTable(null);
+    setOrderType("takeaway");
+    setCartItems([]);
+    setSavedItems([]);
+    setOrderNote("");
+  };
+
   // Request to close/clear table: prompts if unconfirmed changes exist
   const handleRequestClearTable = () => {
     if (!currentTable) {
@@ -2067,6 +2083,7 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
 
     const { hasChanges } = getUnconfirmedOrderDetails();
     if (hasChanges) {
+      setPendingTargetTableId(null);
       setShowUnconfirmedModal(true);
       return;
     }
@@ -2076,8 +2093,8 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
 
   // User chooses "إلغاء وعدم حفظ"
   const handleDiscardUnconfirmedAndClear = () => {
+    let updatedTableOrders = { ...tableOrders };
     if (currentTable) {
-      let updatedTableOrders = { ...tableOrders };
       if (savedItems.length > 0) {
         updatedTableOrders[currentTable] = savedItems;
       } else {
@@ -2087,19 +2104,29 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
       localStorage.setItem("table_orders", JSON.stringify(updatedTableOrders));
     }
 
-    setCurrentTable(null);
-    setOrderType("takeaway");
-    setCartItems([]);
-    setSavedItems([]);
-    setOrderNote("");
+    const nextTable = pendingTargetTableId;
+    setPendingTargetTableId(null);
     setShowUnconfirmedModal(false);
-    toast("تم إلغاء الأصناف غير المؤكدة والعودة للوضع الافتراضي.");
+
+    if (nextTable) {
+      doSelectTable(nextTable, updatedTableOrders);
+      toast("تم إلغاء الأصناف غير المؤكدة وفتح الطاولة المطلوبة.");
+    } else {
+      setCurrentTable(null);
+      setOrderType("takeaway");
+      setCartItems([]);
+      setSavedItems([]);
+      setOrderNote("");
+      toast("تم إلغاء الأصناف غير المؤكدة والعودة للوضع الافتراضي.");
+    }
   };
 
   // User chooses "حفظ المنتجات وإرسالها"
   const handleSaveAndSendAndClear = () => {
+    const nextTable = pendingTargetTableId;
+    setPendingTargetTableId(null);
     setShowUnconfirmedModal(false);
-    handleHoldOrder();
+    handleHoldOrder(nextTable);
   };
 
   // Handle Order Type Tab changes
@@ -2457,7 +2484,12 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
   };
 
   // Suspend current order (Hold Order / Send to kitchen/bar)
-  const handleHoldOrder = () => {
+  const handleHoldOrder = (targetTableAfterSave?: string | null) => {
+    const nextTableId =
+      typeof targetTableAfterSave === "string" && targetTableAfterSave.trim().length > 0
+        ? targetTableAfterSave.trim()
+        : null;
+
     if (cartItems.length === 0) return;
 
     if (!currentTable) {
@@ -2502,6 +2534,7 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
 
     const updatedTableOrders = { ...tableOrders, [currentTable]: cartItems };
     setTableOrders(updatedTableOrders);
+    localStorage.setItem("table_orders", JSON.stringify(updatedTableOrders));
 
     // Print new items to their destination printers (bar/kitchen)
     if (newItemsToPrint.length > 0) {
@@ -2534,11 +2567,15 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
       toast.success("تم حفظ الطلب دون تغييرات جديدة.");
     }
 
-    setCartItems([]);
-    setSavedItems([]);
-    setCurrentTable(null);
-    setOrderType("takeaway");
-    setOrderNote("");
+    if (nextTableId) {
+      doSelectTable(nextTableId, updatedTableOrders);
+    } else {
+      setCartItems([]);
+      setSavedItems([]);
+      setCurrentTable(null);
+      setOrderType("takeaway");
+      setOrderNote("");
+    }
   };
 
   // Complete checkout payment
@@ -2885,7 +2922,6 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
       <Header
         operatorName={currentCashier.name}
         currentTable={currentSpace ? currentSpace.name : currentTable}
-        onClearTable={handleClearTable}
         onShowTables={() => setShowTableSelectModal(true)}
         occupiedTablesCount={Object.keys(tableOrders).length}
         onShowInventory={() => setShowInventoryModal(true)}
@@ -2921,7 +2957,6 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
           }
         }}
         onShowWaste={() => setShowWasteModal(true)}
-        onShowRooms={() => setShowTableSelectModal(true)}
         occupiedRoomsCount={rooms.filter((r) => r.status === "occupied" || !!r.start_time || (r.accumulated_seconds || 0) > 0).length}
       />
 
@@ -2940,13 +2975,15 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
           roomElapsedSeconds={roomElapsedSeconds}
           roomTimeCharge={roomTimeCharge}
           orderNote={orderNote}
+          hasUnconfirmed={getUnconfirmedOrderDetails().hasChanges}
+          onCloseTable={handleRequestClearTable}
           onOrderNoteChange={setOrderNote}
           onSetOrderType={handleSetOrderType}
           onUpdateQuantity={handleUpdateQuantity}
           onRemoveItem={handleRemoveItem}
           onUpdateNotes={handleUpdateNotes}
           onClearCart={handleClearCart}
-          onHoldOrder={handleHoldOrder}
+          onHoldOrder={() => handleHoldOrder()}
           onPay={() => setShowPaymentModal(true)}
           onShowTables={() => setShowTableSelectModal(true)}
           onTransfer={() => setShowTransferModal(true)}
@@ -3132,7 +3169,10 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
           hasReductions={getUnconfirmedOrderDetails().hasReductions}
           onDiscard={handleDiscardUnconfirmedAndClear}
           onSaveAndSend={handleSaveAndSendAndClear}
-          onClose={() => setShowUnconfirmedModal(false)}
+          onClose={() => {
+            setPendingTargetTableId(null);
+            setShowUnconfirmedModal(false);
+          }}
         />
       )}
 
