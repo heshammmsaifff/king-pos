@@ -78,6 +78,12 @@ fn restock_material(state: State<'_, DbState>, id: String, amount: f64) -> Resul
 }
 
 #[tauri::command]
+fn set_material_stock(state: State<'_, DbState>, id: String, stock: f64) -> Result<(), String> {
+    let conn = state.0.lock().map_err(to_err)?;
+    db::set_stock(&conn, &id, stock).map_err(to_err)
+}
+
+#[tauri::command]
 fn save_table(state: State<'_, DbState>, table: TableRoom) -> Result<(), String> {
     let conn = state.0.lock().map_err(to_err)?;
     db::upsert_table(&conn, &table).map_err(to_err)
@@ -672,6 +678,7 @@ pub fn run() {
             save_raw_material,
             delete_raw_material,
             restock_material,
+            set_material_stock,
             save_table,
             delete_table,
             reorder_tables,

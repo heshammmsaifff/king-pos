@@ -46,6 +46,7 @@ pub fn open(path: &Path) -> DbResult<Connection> {
         [],
     );
     seed_if_empty(&conn)?;
+    backfill_stock_movements(&conn)?;
     Ok(conn)
 }
 
@@ -196,6 +197,21 @@ fn init_schema(conn: &Connection) -> DbResult<()> {
         -- Wasted / spoiled product entries ("الهدر"): each records a product,
         -- quantity, a free-text reason and the retail value lost. Recording a
         -- waste also deducts the product's raw materials from stock (via BOM).
+        -- Every change to a raw material's stock (sale, waste, restock, manual
+        -- adjustment), with the quantity and cost captured at that moment so
+        -- reports don't change when a recipe or cost is edited later.
+        CREATE TABLE IF NOT EXISTS stock_movements (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            material_id   TEXT NOT NULL,
+            material_name TEXT NOT NULL DEFAULT '',
+            kind          TEXT NOT NULL,
+            quantity      REAL NOT NULL,
+            cost_per_unit REAL NOT NULL DEFAULT 0,
+            ref_id        TEXT,
+            created_at    TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_stock_movements_created ON stock_movements(created_at);
+
         CREATE TABLE IF NOT EXISTS waste_logs (
             id           TEXT PRIMARY KEY,
             product_id   TEXT,
@@ -249,6 +265,48 @@ fn seed_if_empty(conn: &Connection) -> DbResult<()> {
         [],
     )?;
 
+    Ok(())
+}
+
+/// One-time: databases created before `stock_movements` existed get their past
+/// sales and waste logged from the current recipes, so usage reports for old
+/// periods keep working. Runs once, guarded by a settings flag.
+fn backfill_stock_movements(conn: &Connection) -> DbResult<()> {
+    if get_setting(conn, "stock_movements_backfilled")?.is_some() {
+        return Ok(());
+    }
+    conn.execute_batch(
+        "INSERT INTO stock_movements (material_id, material_name, kind, quantity, cost_per_unit, ref_id, created_at)
+         SELECT rm.id, rm.name, 'sale', -(oi.quantity*pi.quantity_required), rm.cost_per_unit, o.id, o.created_at
+         FROM order_items oi JOIN orders o ON oi.order_id=o.id
+         JOIN product_ingredients pi ON pi.product_id=oi.product_id
+         JOIN raw_materials rm ON rm.id=pi.raw_material_id
+         WHERE o.status='paid';
+         INSERT INTO stock_movements (material_id, material_name, kind, quantity, cost_per_unit, ref_id, created_at)
+         SELECT rm.id, rm.name, 'waste', -(w.quantity*pi.quantity_required), rm.cost_per_unit, w.id, w.created_at
+         FROM waste_logs w
+         JOIN product_ingredients pi ON pi.product_id=w.product_id
+         JOIN raw_materials rm ON rm.id=pi.raw_material_id;
+         INSERT INTO settings (key, value) VALUES ('stock_movements_backfilled', 'true')
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
+    )
+}
+
+/// Append one row to the stock movement log. `quantity` is signed (negative =
+/// taken out of stock).
+fn log_movement(
+    conn: &Connection,
+    material_id: &str,
+    kind: &str,
+    quantity: f64,
+    ref_id: Option<&str>,
+    created_at: &str,
+) -> DbResult<()> {
+    conn.execute(
+        "INSERT INTO stock_movements (material_id, material_name, kind, quantity, cost_per_unit, ref_id, created_at)
+         SELECT id, name, ?2, ?3, cost_per_unit, ?4, ?5 FROM raw_materials WHERE id = ?1",
+        params![material_id, kind, quantity, ref_id, created_at],
+    )?;
     Ok(())
 }
 
@@ -481,7 +539,19 @@ pub fn restock(conn: &Connection, id: &str, amount: f64) -> DbResult<()> {
         "UPDATE raw_materials SET current_stock = current_stock + ?1 WHERE id = ?2",
         params![amount, id],
     )?;
-    Ok(())
+    log_movement(conn, id, "restock", amount, None, &Utc::now().to_rfc3339())
+}
+
+/// Overwrite a material's current stock (manual count / correction / reset to
+/// zero), logging the difference as an `adjust` movement.
+pub fn set_stock(conn: &Connection, id: &str, new_stock: f64) -> DbResult<()> {
+    let before: f64 =
+        conn.query_row("SELECT current_stock FROM raw_materials WHERE id = ?1", [id], |r| r.get(0))?;
+    conn.execute(
+        "UPDATE raw_materials SET current_stock = ?1 WHERE id = ?2",
+        params![new_stock, id],
+    )?;
+    log_movement(conn, id, "adjust", new_stock - before, None, &Utc::now().to_rfc3339())
 }
 
 // ---------------------------------------------------------------------------
@@ -728,7 +798,7 @@ pub fn create_order(conn: &mut Connection, order: &NewOrder) -> DbResult<OrderRe
         )?;
 
         // Deduct stock via BOM for this product.
-        deduct_for_product(&tx, &item.product_id, item.quantity, &mut low_stock)?;
+        deduct_for_product(&tx, &item.product_id, item.quantity, "sale", &order_id, &created_at, &mut low_stock)?;
 
         stored_items.push(StoredOrderItem {
             product_id: item.product_id.clone(),
@@ -846,12 +916,17 @@ pub fn preview_order(conn: &Connection, order: &NewOrder) -> DbResult<OrderResul
     })
 }
 
-/// Decrement raw-material stock for `quantity` units of one product, recording
-/// any material that crosses its low-stock threshold into `low_stock`.
+/// Decrement raw-material stock for `quantity` units of one product, logging
+/// each deduction as a `kind` movement and recording any material that crosses
+/// its low-stock threshold into `low_stock`. Stock may go negative so a
+/// shortage (selling more than was counted in) stays visible.
 fn deduct_for_product(
     tx: &rusqlite::Transaction,
     product_id: &str,
     quantity: i64,
+    kind: &str,
+    ref_id: &str,
+    created_at: &str,
     low_stock: &mut Vec<String>,
 ) -> DbResult<()> {
     let mut stmt = tx.prepare(
@@ -869,11 +944,12 @@ fn deduct_for_product(
             [&mat_id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
-        let after = (before - needed).max(0.0);
+        let after = before - needed;
         tx.execute(
             "UPDATE raw_materials SET current_stock = ?1 WHERE id = ?2",
             params![after, mat_id],
         )?;
+        log_movement(tx, &mat_id, kind, -needed, Some(ref_id), created_at)?;
         if after <= alert && before > alert && !low_stock.contains(&name) {
             low_stock.push(name);
         }
@@ -1352,19 +1428,21 @@ pub fn record_waste(
 
     let tx = conn.transaction()?;
     let mut low_stock: Vec<String> = Vec::new();
-    deduct_for_product(&tx, product_id, quantity, &mut low_stock)?;
+    let waste_id = uuid::Uuid::new_v4().to_string();
+    let created_at = Utc::now().to_rfc3339();
+    deduct_for_product(&tx, product_id, quantity, "waste", &waste_id, &created_at, &mut low_stock)?;
     tx.execute(
         "INSERT INTO waste_logs (id, product_id, product_name, quantity, reason, cashier, value, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
-            uuid::Uuid::new_v4().to_string(),
+            waste_id,
             product_id,
             name,
             quantity,
             reason,
             cashier,
             price * quantity as f64,
-            Utc::now().to_rfc3339()
+            created_at
         ],
     )?;
     tx.commit()?;
@@ -1630,22 +1708,25 @@ pub fn report_inventory(conn: &Connection) -> DbResult<serde_json::Value> {
     }))
 }
 
-/// Raw-material consumption over [from, to], derived from sold items × BOM.
+/// Raw-material consumption over [from, to] (sales + waste), read from the
+/// stock movement log so it reflects the recipes and costs at that time.
 pub fn report_material_usage(conn: &Connection, from: &str, to: &str) -> DbResult<Vec<serde_json::Value>> {
     let mut s = conn.prepare(
-        "SELECT rm.id, rm.name, rm.unit_label, SUM(oi.quantity*pi.quantity_required), rm.cost_per_unit
-         FROM order_items oi JOIN orders o ON oi.order_id=o.id
-         JOIN product_ingredients pi ON pi.product_id=oi.product_id
-         JOIN raw_materials rm ON rm.id=pi.raw_material_id
-         WHERE o.status='paid' AND o.created_at >= ?1 AND o.created_at <= ?2
-         GROUP BY rm.id ORDER BY SUM(oi.quantity*pi.quantity_required) DESC",
+        "SELECT sm.material_id, MAX(sm.material_name), COALESCE(MAX(rm.unit_label), ''),
+                -SUM(CASE WHEN sm.kind='sale' THEN sm.quantity ELSE 0 END),
+                -SUM(CASE WHEN sm.kind='waste' THEN sm.quantity ELSE 0 END),
+                -SUM(sm.quantity*sm.cost_per_unit)
+         FROM stock_movements sm LEFT JOIN raw_materials rm ON rm.id=sm.material_id
+         WHERE sm.kind IN ('sale','waste') AND sm.created_at >= ?1 AND sm.created_at <= ?2
+         GROUP BY sm.material_id ORDER BY -SUM(sm.quantity) DESC",
     )?;
     let rows = s.query_map(params![from, to], |r| {
-        let used: f64 = r.get(3)?;
-        let cost_per_unit: f64 = r.get(4)?;
+        let sold: f64 = r.get(3)?;
+        let wasted: f64 = r.get(4)?;
         Ok(serde_json::json!({
             "id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?,
-            "unit_label": r.get::<_, String>(2)?, "used": used, "cost": used * cost_per_unit,
+            "unit_label": r.get::<_, String>(2)?, "used": sold + wasted,
+            "sold": sold, "wasted": wasted, "cost": r.get::<_, f64>(5)?,
         }))
     })?;
     rows.collect()

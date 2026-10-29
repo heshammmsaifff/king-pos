@@ -474,20 +474,22 @@ export const ReportsPanel: React.FC = () => {
         )}
 
         {/* Material usage */}
-        <Section title="استهلاك الخامات خلال الفترة (حسب المبيعات)">
+        <Section title="استهلاك الخامات خلال الفترة (مبيعات + هدر)">
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}>
             <thead><tr style={{ borderBottom: "2px solid var(--border-color)" }}>
-              <th style={th}>الخامة</th><th style={th}>الكمية المستهلكة</th><th style={th}>تكلفتها</th>
+              <th style={th}>الخامة</th><th style={th}>مبيعات</th><th style={th}>هدر</th><th style={th}>الإجمالي</th><th style={th}>تكلفتها</th>
             </tr></thead>
             <tbody>
               {usage.map((u: any, i: number) => (
                 <tr key={i} style={{ borderBottom: "1px solid var(--border-color)" }}>
                   <td style={{ ...td, fontWeight: "bold" }}>{u.name}</td>
-                  <td style={td}>{Number(u.used).toLocaleString()} {u.unit_label}</td>
+                  <td style={td}>{Number(u.sold).toLocaleString()} {u.unit_label}</td>
+                  <td style={{ ...td, color: Number(u.wasted) > 0 ? "var(--danger-color)" : undefined }}>{Number(u.wasted).toLocaleString()} {u.unit_label}</td>
+                  <td style={{ ...td, fontWeight: "bold" }}>{Number(u.used).toLocaleString()} {u.unit_label}</td>
                   <td style={{ ...td, color: "#fb923c" }}>{money(u.cost)} ج.م</td>
                 </tr>
               ))}
-              {usage.length === 0 && <tr><td style={td} colSpan={3}>لا يوجد استهلاك في هذه الفترة.</td></tr>}
+              {usage.length === 0 && <tr><td style={td} colSpan={5}>لا يوجد استهلاك في هذه الفترة.</td></tr>}
             </tbody>
           </table>
         </Section>

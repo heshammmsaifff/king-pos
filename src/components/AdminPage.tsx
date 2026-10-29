@@ -29,6 +29,7 @@ interface AdminPageProps {
   onAddIngredient: (ingredient: Ingredient) => void;
   onDeleteIngredient: (ingredientId: string) => void;
   onRestock: (ingredientId: string, amount: number) => void;
+  onSetStock: (ingredientId: string, stock: number) => void;
   onAddTableNamed: (name: string) => void;
   onAddRoom: (name: string, hourlyRate: number) => void;
   onUpdateSpace: (space: api.TableRoom) => void;
@@ -62,6 +63,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onAddIngredient,
   onDeleteIngredient,
   onRestock,
+  onSetStock,
   onAddTableNamed,
   onAddRoom,
   onUpdateSpace,
@@ -103,6 +105,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [restockIngId, setRestockIngId] = useState<string | null>(null);
   const [restockAmount, setRestockAmount] = useState<string>("");
   const [restockUnit, setRestockUnit] = useState<string>("");
+  // "add" = تزويد (adds to stock), "set" = تعديل الرصيد (replaces it)
+  const [restockMode, setRestockMode] = useState<"add" | "set">("add");
 
   // Tables & Rooms Form State
   const [tableNameInput, setTableNameInput] = useState<string>("");
@@ -357,8 +361,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
   const handleRestockSubmit = (ing: Ingredient) => {
     const amountVal = parseFloat(restockAmount);
-    if (isNaN(amountVal) || amountVal <= 0) {
-      toast.error("الرجاء إدخال كمية صحيحة أكبر من الصفر.");
+    if (isNaN(amountVal) || amountVal < 0 || (restockMode === "add" && amountVal === 0)) {
+      toast.error(restockMode === "add" ? "الرجاء إدخال كمية صحيحة أكبر من الصفر." : "الرجاء إدخال رصيد صحيح (صفر أو أكثر).");
       return;
     }
 
@@ -369,15 +373,42 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       finalAmount = amountVal * 1000;
     }
 
-    onRestock(ing.id, finalAmount);
+    const unitText = ing.unitType === "discrete" ? ing.unitLabel : restockUnit;
     setRestockIngId(null);
     setRestockAmount("");
-    toast.success(`تمت إضافة ${amountVal} ${ing.unitType === "discrete" ? ing.unitLabel : restockUnit} إلى مخزون ${ing.name} بنجاح!`);
+    if (restockMode === "set") {
+      onSetStock(ing.id, finalAmount);
+      toast.success(`تم تعديل رصيد ${ing.name} إلى ${amountVal} ${unitText}.`);
+    } else {
+      onRestock(ing.id, finalAmount);
+      toast.success(`تمت إضافة ${amountVal} ${unitText} إلى مخزون ${ing.name} بنجاح!`);
+    }
   };
 
-  const handleStartRestock = (ing: Ingredient) => {
+  const handleResetStock = (ing: Ingredient) => {
+    Swal.fire({
+      title: "تصفير الرصيد؟",
+      text: `سيتم جعل رصيد "${ing.name}" صفر (الخامة نفسها لن تُحذف).`,
+      icon: "warning",
+      showCancelButton: true,
+      confirmButtonColor: "#ef4444",
+      cancelButtonColor: "#6b7280",
+      confirmButtonText: "نعم، صفّر الرصيد",
+      cancelButtonText: "إلغاء",
+    }).then((result) => {
+      if (result.isConfirmed) {
+        onSetStock(ing.id, 0);
+        toast.success(`تم تصفير رصيد ${ing.name}.`);
+      }
+    });
+  };
+
+  const handleStartRestock = (ing: Ingredient, mode: "add" | "set" = "add") => {
     setRestockIngId(ing.id);
-    setRestockAmount("");
+    setRestockMode(mode);
+    // "set" pre-fills the current stock in the chosen display unit
+    const big = ing.unitType !== "discrete";
+    setRestockAmount(mode === "set" ? String(big ? ing.stock / 1000 : ing.stock) : "");
     if (ing.unitType === "weight") {
       setRestockUnit("كجم");
     } else if (ing.unitType === "liquid") {
@@ -1334,6 +1365,32 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
                             تزويد
                           </button>
                           <button
+                            onClick={() => handleStartRestock(ing, "set")}
+                            style={{
+                              background: "none",
+                              border: "none",
+                              color: "var(--text-primary)",
+                              cursor: "pointer",
+                              fontSize: "0.85rem",
+                              fontWeight: "bold"
+                            }}
+                          >
+                            تعديل الرصيد
+                          </button>
+                          <button
+                            onClick={() => handleResetStock(ing)}
+                            style={{
+                              background: "none",
+                              border: "none",
+                              color: "#f59e0b",
+                              cursor: "pointer",
+                              fontSize: "0.85rem",
+                              fontWeight: "bold"
+                            }}
+                          >
+                            تصفير
+                          </button>
+                          <button
                             onClick={() => {
                               Swal.fire({
                                 title: "هل أنت متأكد؟",
@@ -1375,9 +1432,13 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
                             marginTop: "5px"
                           }}
                         >
+                          <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
+                            {restockMode === "set" ? "الرصيد الجديد:" : "إضافة:"}
+                          </span>
                           <input
                             type="number"
                             step="0.01"
+                            min="0"
                             placeholder="الكمية"
                             value={restockAmount}
                             onChange={(e) => setRestockAmount(e.target.value)}

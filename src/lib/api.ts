@@ -297,6 +297,11 @@ export async function restockMaterial(id: string, amount: number): Promise<void>
   await invoke("restock_material", { id, amount });
 }
 
+/** Overwrite a material's current stock (base unit: g / ml / piece). */
+export async function setMaterialStock(id: string, stock: number): Promise<void> {
+  await invoke("set_material_stock", { id, stock });
+}
+
 // ---------------------------------------------------------------------------
 // Tables & PlayStation rooms
 // ---------------------------------------------------------------------------

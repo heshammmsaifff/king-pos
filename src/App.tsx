@@ -1674,6 +1674,17 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
     }
   };
 
+  // Overwrite an ingredient's stock (manual correction or reset to zero)
+  const handleSetStock = async (ingredientId: string, newStock: number) => {
+    try {
+      await api.setMaterialStock(ingredientId, newStock);
+      await refreshInventory();
+    } catch (e) {
+      console.error(e);
+      toast.error("تعذّر تعديل الرصيد.");
+    }
+  };
+
   // Dynamic Categories Management Actions
   const handleAddCategory = async (newCat: Category) => {
     try {
@@ -2901,6 +2912,7 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
           onAddIngredient={handleAddIngredientAdmin}
           onDeleteIngredient={handleDeleteIngredientAdmin}
           onRestock={handleRestock}
+          onSetStock={handleSetStock}
           onAddTableNamed={handleAddTableNamed}
           onAddRoom={handleAddRoom}
           onUpdateSpace={handleUpdateSpace}
