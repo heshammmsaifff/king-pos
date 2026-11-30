@@ -52,6 +52,8 @@ interface RustMaterial {
   current_stock: number;
   cost_per_unit: number;
   min_stock_alert: number;
+  package_size: number;
+  package_label: string;
 }
 
 export interface TableRoom {
@@ -205,6 +207,9 @@ function materialFromRust(m: RustMaterial): Ingredient {
     unitType: m.unit_type as UnitType,
     unitLabel: m.unit_label,
     minStockAlert: m.min_stock_alert,
+    costPerUnit: m.cost_per_unit,
+    packageSize: m.package_size,
+    packageLabel: m.package_label,
   };
 }
 
@@ -215,7 +220,9 @@ function materialToRust(i: Ingredient): RustMaterial {
     unit_type: i.unitType,
     unit_label: i.unitLabel,
     current_stock: i.stock,
-    cost_per_unit: 0,
+    cost_per_unit: i.costPerUnit ?? 0,
+    package_size: i.packageSize ?? 0,
+    package_label: i.packageLabel ?? "",
     min_stock_alert: i.minStockAlert,
   };
 }
@@ -300,6 +307,29 @@ export async function restockMaterial(id: string, amount: number): Promise<void>
 /** Overwrite a material's current stock (base unit: g / ml / piece). */
 export async function setMaterialStock(id: string, stock: number): Promise<void> {
   await invoke("set_material_stock", { id, stock });
+}
+
+/**
+ * Change a material's unit. `factor` = new units per ONE old unit
+ * (1 bottle = 750 ml → 750); stock, recipes and costs are converted.
+ */
+export async function changeMaterialUnit(
+  id: string,
+  unitType: UnitType,
+  unitLabel: string,
+  factor: number
+): Promise<void> {
+  await invoke("change_material_unit", { id, unitType, unitLabel, factor });
+}
+
+/** Set a material's purchase package (size in lowest unit; 0 clears it). */
+export async function setMaterialPackage(id: string, size: number, label: string): Promise<void> {
+  await invoke("set_material_package", { id, size, label });
+}
+
+/** Set a material's cost per lowest unit (g / ml / piece). */
+export async function setMaterialCost(id: string, cost: number): Promise<void> {
+  await invoke("set_material_cost", { id, cost });
 }
 
 // ---------------------------------------------------------------------------

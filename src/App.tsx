@@ -24,7 +24,7 @@ import { PinModal } from "./components/PinModal";
 import { InventoryModal } from "./components/InventoryModal";
 import { AdminPage } from "./components/AdminPage";
 import { Product, Category } from "./data/products";
-import { Ingredient } from "./data/inventory";
+import { Ingredient, UnitType } from "./data/inventory";
 import toast, { Toaster, ToastBar } from "react-hot-toast";
 import Swal from "sweetalert2";
 import "./App.css";
@@ -1685,6 +1685,40 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
     }
   };
 
+  // Change an ingredient's unit (converts stock, recipes and cost)
+  const handleChangeUnit = async (ingredientId: string, unitType: UnitType, unitLabel: string, factor: number) => {
+    try {
+      await api.changeMaterialUnit(ingredientId, unitType, unitLabel, factor);
+      await Promise.all([refreshInventory(), refreshCatalog()]);
+      toast.success("تم تغيير الوحدة وتحويل الرصيد والوصفات.");
+    } catch (e) {
+      console.error(e);
+      toast.error("تعذّر تغيير الوحدة.");
+    }
+  };
+
+  // Set an ingredient's purchase package (size 0 clears it)
+  const handleSetPackage = async (ingredientId: string, size: number, label: string) => {
+    try {
+      await api.setMaterialPackage(ingredientId, size, label);
+      await refreshInventory();
+    } catch (e) {
+      console.error(e);
+      toast.error("تعذّر حفظ حجم العبوة.");
+    }
+  };
+
+  // Set an ingredient's cost (per lowest unit)
+  const handleSetCost = async (ingredientId: string, cost: number) => {
+    try {
+      await api.setMaterialCost(ingredientId, cost);
+      await refreshInventory();
+    } catch (e) {
+      console.error(e);
+      toast.error("تعذّر تعديل التكلفة.");
+    }
+  };
+
   // Dynamic Categories Management Actions
   const handleAddCategory = async (newCat: Category) => {
     try {
@@ -2913,6 +2947,9 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
           onDeleteIngredient={handleDeleteIngredientAdmin}
           onRestock={handleRestock}
           onSetStock={handleSetStock}
+          onSetCost={handleSetCost}
+          onChangeUnit={handleChangeUnit}
+          onSetPackage={handleSetPackage}
           onAddTableNamed={handleAddTableNamed}
           onAddRoom={handleAddRoom}
           onUpdateSpace={handleUpdateSpace}

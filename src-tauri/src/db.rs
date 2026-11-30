@@ -39,6 +39,17 @@ pub fn open(path: &Path) -> DbResult<Connection> {
         "ALTER TABLE products ADD COLUMN min_price REAL NOT NULL DEFAULT 0",
         [],
     );
+    // Optional purchase package for a material (e.g. زجاجة = 750 ml): its size
+    // in the material's base unit (0 = none) and its name. Used to restock and
+    // read stock in packages; stock and recipes stay in the base unit.
+    let _ = conn.execute(
+        "ALTER TABLE raw_materials ADD COLUMN package_size REAL NOT NULL DEFAULT 0",
+        [],
+    );
+    let _ = conn.execute(
+        "ALTER TABLE raw_materials ADD COLUMN package_label TEXT NOT NULL DEFAULT ''",
+        [],
+    );
     // Backfill positions for rows created before the `position` column existed so
     // ordering is stable (rowid order ≈ creation order).
     let _ = conn.execute(
@@ -332,7 +343,8 @@ pub fn get_categories(conn: &Connection) -> DbResult<Vec<Category>> {
 
 pub fn get_raw_materials(conn: &Connection) -> DbResult<Vec<RawMaterial>> {
     let mut stmt = conn.prepare(
-        "SELECT id, name, unit_type, unit_label, current_stock, cost_per_unit, min_stock_alert
+        "SELECT id, name, unit_type, unit_label, current_stock, cost_per_unit, min_stock_alert,
+                package_size, package_label
          FROM raw_materials ORDER BY name",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -344,6 +356,8 @@ pub fn get_raw_materials(conn: &Connection) -> DbResult<Vec<RawMaterial>> {
             current_stock: r.get(4)?,
             cost_per_unit: r.get(5)?,
             min_stock_alert: r.get(6)?,
+            package_size: r.get(7)?,
+            package_label: r.get(8)?,
         })
     })?;
     rows.collect()
@@ -552,6 +566,65 @@ pub fn set_stock(conn: &Connection, id: &str, new_stock: f64) -> DbResult<()> {
         params![new_stock, id],
     )?;
     log_movement(conn, id, "adjust", new_stock - before, None, &Utc::now().to_rfc3339())
+}
+
+/// Change a material's unit (e.g. bottle → ml). `factor` = how many new units
+/// one old unit equals (1 bottle = 750 ml → 750). Stock, alert threshold,
+/// recipe quantities and past movements are scaled so nothing changes in real
+/// terms; costs are divided so values stay the same.
+pub fn change_unit(
+    conn: &mut Connection,
+    id: &str,
+    unit_type: &str,
+    unit_label: &str,
+    factor: f64,
+) -> DbResult<()> {
+    if !(factor > 0.0) || !factor.is_finite() {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "معامل التحويل يجب أن يكون أكبر من الصفر".into(),
+        ));
+    }
+    let tx = conn.transaction()?;
+    let n = tx.execute(
+        "UPDATE raw_materials SET unit_type = ?1, unit_label = ?2,
+            current_stock = current_stock * ?3, min_stock_alert = min_stock_alert * ?3,
+            cost_per_unit = cost_per_unit / ?3, package_size = package_size * ?3
+         WHERE id = ?4",
+        params![unit_type, unit_label, factor, id],
+    )?;
+    if n == 0 {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+    tx.execute(
+        "UPDATE product_ingredients SET quantity_required = quantity_required * ?1 WHERE raw_material_id = ?2",
+        params![factor, id],
+    )?;
+    tx.execute(
+        "UPDATE stock_movements SET quantity = quantity * ?1, cost_per_unit = cost_per_unit / ?1
+         WHERE material_id = ?2",
+        params![factor, id],
+    )?;
+    tx.commit()
+}
+
+/// Set (or clear with size 0) a material's purchase package, e.g. زجاجة = 750.
+pub fn set_package(conn: &Connection, id: &str, size: f64, label: &str) -> DbResult<()> {
+    let (size, label) = if size > 0.0 { (size, label) } else { (0.0, "") };
+    conn.execute(
+        "UPDATE raw_materials SET package_size = ?1, package_label = ?2 WHERE id = ?3",
+        params![size, label, id],
+    )?;
+    Ok(())
+}
+
+/// Update only a material's cost per base unit (g / ml / piece), leaving its
+/// stock untouched. Past movements keep the cost they were logged with.
+pub fn set_cost(conn: &Connection, id: &str, cost_per_unit: f64) -> DbResult<()> {
+    conn.execute(
+        "UPDATE raw_materials SET cost_per_unit = ?1 WHERE id = ?2",
+        params![cost_per_unit, id],
+    )?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------

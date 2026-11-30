@@ -28,6 +28,11 @@ pub struct RawMaterial {
     pub cost_per_unit: f64,
     #[serde(default)]
     pub min_stock_alert: f64,
+    /// Purchase package size in the base unit (0 = none), e.g. 750 for a bottle.
+    #[serde(default)]
+    pub package_size: f64,
+    #[serde(default)]
+    pub package_label: String,
 }
 
 /// A single Bill-of-Materials line for a product.

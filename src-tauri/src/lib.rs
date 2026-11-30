@@ -84,6 +84,30 @@ fn set_material_stock(state: State<'_, DbState>, id: String, stock: f64) -> Resu
 }
 
 #[tauri::command]
+fn set_material_cost(state: State<'_, DbState>, id: String, cost: f64) -> Result<(), String> {
+    let conn = state.0.lock().map_err(to_err)?;
+    db::set_cost(&conn, &id, cost).map_err(to_err)
+}
+
+#[tauri::command]
+fn set_material_package(state: State<'_, DbState>, id: String, size: f64, label: String) -> Result<(), String> {
+    let conn = state.0.lock().map_err(to_err)?;
+    db::set_package(&conn, &id, size, &label).map_err(to_err)
+}
+
+#[tauri::command]
+fn change_material_unit(
+    state: State<'_, DbState>,
+    id: String,
+    unit_type: String,
+    unit_label: String,
+    factor: f64,
+) -> Result<(), String> {
+    let mut conn = state.0.lock().map_err(to_err)?;
+    db::change_unit(&mut conn, &id, &unit_type, &unit_label, factor).map_err(to_err)
+}
+
+#[tauri::command]
 fn save_table(state: State<'_, DbState>, table: TableRoom) -> Result<(), String> {
     let conn = state.0.lock().map_err(to_err)?;
     db::upsert_table(&conn, &table).map_err(to_err)
@@ -679,6 +703,9 @@ pub fn run() {
             delete_raw_material,
             restock_material,
             set_material_stock,
+            set_material_cost,
+            change_material_unit,
+            set_material_package,
             save_table,
             delete_table,
             reorder_tables,

@@ -1,11 +1,14 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Product, Category, RecipeItem } from "../data/products";
-import { Ingredient, UnitType, formatStock } from "../data/inventory";
+import { Ingredient, UnitType, formatStock, costUnit, formatPackages } from "../data/inventory";
 import * as api from "../lib/api";
 import { ReportsPanel } from "./ReportsPanel";
 import toast from "react-hot-toast";
 import Swal from "sweetalert2";
 import { smartPrint } from "../lib/receipt-printer";
+
+/** Restock/edit unit value meaning "count of the material's package". */
+const PKG_UNIT = "__pkg__";
 
 interface AdminPageProps {
   categories: Category[];
@@ -30,6 +33,9 @@ interface AdminPageProps {
   onDeleteIngredient: (ingredientId: string) => void;
   onRestock: (ingredientId: string, amount: number) => void;
   onSetStock: (ingredientId: string, stock: number) => void;
+  onSetCost: (ingredientId: string, cost: number) => void;
+  onChangeUnit: (ingredientId: string, unitType: UnitType, unitLabel: string, factor: number) => void;
+  onSetPackage: (ingredientId: string, size: number, label: string) => void;
   onAddTableNamed: (name: string) => void;
   onAddRoom: (name: string, hourlyRate: number) => void;
   onUpdateSpace: (space: api.TableRoom) => void;
@@ -64,6 +70,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onDeleteIngredient,
   onRestock,
   onSetStock,
+  onSetCost,
+  onChangeUnit,
+  onSetPackage,
   onAddTableNamed,
   onAddRoom,
   onUpdateSpace,
@@ -100,6 +109,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [ingUnitLabel, setIngUnitLabel] = useState<string>("جرام");
   const [ingInitialStock, setIngInitialStock] = useState<string>("");
   const [ingMinAlert, setIngMinAlert] = useState<string>("");
+  // Cost per kg / liter / piece (converted to per lowest unit on save)
+  const [ingCost, setIngCost] = useState<string>("");
 
   // Restock Form State
   const [restockIngId, setRestockIngId] = useState<string | null>(null);
@@ -342,13 +353,22 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       finalAlert = minAlertVal * 1000;
     }
 
+    // Cost is optional (blank = 0) and entered per kg / liter / piece.
+    const costVal = ingCost.trim() === "" ? 0 : parseFloat(ingCost);
+    if (isNaN(costVal) || costVal < 0) {
+      toast.error("الرجاء إدخال تكلفة صحيحة.");
+      return;
+    }
+    const unitLabel = ingUnitType === "weight" ? "جرام" : ingUnitType === "liquid" ? "مل" : ingUnitLabel;
+
     const newIngredient: Ingredient = {
       id: `ing_${Date.now()}`,
       name: ingName,
       stock: finalStock,
       unitType: ingUnitType,
-      unitLabel: ingUnitType === "weight" ? "جرام" : ingUnitType === "liquid" ? "مل" : ingUnitLabel,
+      unitLabel,
       minStockAlert: finalAlert,
+      costPerUnit: costVal / costUnit(ingUnitType, unitLabel).factor,
     };
 
     onAddIngredient(newIngredient);
@@ -356,10 +376,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setIngName("");
     setIngInitialStock("");
     setIngMinAlert("");
+    setIngCost("");
     toast.success("تم إضافة الخامة الجديدة بنجاح للمخزن!");
   };
 
-  const handleRestockSubmit = (ing: Ingredient) => {
+  const handleRestockSubmit = async (ing: Ingredient) => {
     const amountVal = parseFloat(restockAmount);
     if (isNaN(amountVal) || amountVal < 0 || (restockMode === "add" && amountVal === 0)) {
       toast.error(restockMode === "add" ? "الرجاء إدخال كمية صحيحة أكبر من الصفر." : "الرجاء إدخال رصيد صحيح (صفر أو أكثر).");
@@ -367,13 +388,42 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     }
 
     let finalAmount = amountVal;
-    if (ing.unitType === "weight" && restockUnit === "كجم") {
+    if (restockUnit === PKG_UNIT && ing.packageSize) {
+      finalAmount = amountVal * ing.packageSize;
+    } else if (ing.unitType === "weight" && restockUnit === "كجم") {
       finalAmount = amountVal * 1000;
     } else if (ing.unitType === "liquid" && restockUnit === "لتر") {
       finalAmount = amountVal * 1000;
     }
 
-    const unitText = ing.unitType === "discrete" ? ing.unitLabel : restockUnit;
+    // Confirm the converted amount so a kg/gram mix-up (×1000) is caught before
+    // saving; warn loudly when it is unusually large (≥ 50 kg/L or 500 pieces).
+    const newStock = restockMode === "set" ? finalAmount : ing.stock + finalAmount;
+    const isHuge = finalAmount >= (ing.unitType === "discrete" ? 500 : 50000);
+    const fmt = (n: number) => {
+      const pk = formatPackages({ ...ing, stock: n });
+      return formatStock(n, ing.unitType, ing.unitLabel) + (pk ? ` (${pk})` : "");
+    };
+    const confirm = await Swal.fire({
+      title: restockMode === "set" ? "تأكيد تعديل الرصيد" : "تأكيد التزويد",
+      html: `<div style="text-align:right;line-height:2;">
+          <div><b>${ing.name}</b></div>
+          <div>${restockMode === "set" ? "الرصيد الجديد" : "الكمية المضافة"}: <b>${fmt(finalAmount)}</b></div>
+          <div>الرصيد بعد الحفظ: <b>${fmt(newStock)}</b></div>
+          ${isHuge ? `<div style="margin-top:8px;background:#fee2e2;border:1px solid #ef4444;border-radius:8px;padding:8px;color:#991b1b;font-weight:bold;">⚠️ الكمية كبيرة جدًا. تأكد إن الوحدة صحيحة (جرام أم كيلو).</div>` : ""}
+        </div>`,
+      icon: isHuge ? "warning" : "question",
+      showCancelButton: true,
+      confirmButtonText: "تأكيد",
+      cancelButtonText: "رجوع",
+      confirmButtonColor: isHuge ? "#ef4444" : "#22c55e",
+      cancelButtonColor: "#6b7280",
+      reverseButtons: true,
+    });
+    if (!confirm.isConfirmed) return;
+
+    const unitText =
+      restockUnit === PKG_UNIT ? ing.packageLabel || "عبوة" : ing.unitType === "discrete" ? ing.unitLabel : restockUnit;
     setRestockIngId(null);
     setRestockAmount("");
     if (restockMode === "set") {
@@ -403,16 +453,163 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     });
   };
 
+  const handleEditCost = async (ing: Ingredient) => {
+    const { factor, label } = costUnit(ing.unitType, ing.unitLabel);
+    const current = (ing.costPerUnit ?? 0) * factor;
+    const result = await Swal.fire({
+      title: `تكلفة ${ing.name}`,
+      text: `سعر الشراء لكل 1 ${label} (ج.م):`,
+      input: "number",
+      inputValue: current ? String(+current.toFixed(4)) : "",
+      inputAttributes: { min: "0", step: "any" },
+      showCancelButton: true,
+      confirmButtonText: "حفظ",
+      cancelButtonText: "إلغاء",
+      confirmButtonColor: "#22c55e",
+      cancelButtonColor: "#6b7280",
+      reverseButtons: true,
+      inputValidator: (v) => {
+        const n = parseFloat(v);
+        return v.trim() === "" || isNaN(n) || n < 0 ? "الرجاء إدخال تكلفة صحيحة (صفر أو أكثر)." : null;
+      },
+    });
+    if (!result.isConfirmed) return;
+    onSetCost(ing.id, parseFloat(result.value) / factor);
+    toast.success(`تم حفظ تكلفة ${ing.name}.`);
+  };
+
+  // Change a material's unit (e.g. زجاجة → مل). The admin states how much ONE
+  // old unit equals in the new unit; stock, recipes and cost are converted.
+  const handleChangeUnit = async (ing: Ingredient) => {
+    // [value, type, stored label, display multiplier to the stored unit]
+    const options: [string, UnitType, string, number][] = [
+      ["جرام", "weight", "جرام", 1],
+      ["كجم", "weight", "جرام", 1000],
+      ["مل", "liquid", "مل", 1],
+      ["لتر", "liquid", "مل", 1000],
+      ["حبة", "discrete", "حبة", 1],
+      ["علبة", "discrete", "علبة", 1],
+      ["كيس", "discrete", "كيس", 1],
+      ["باكو", "discrete", "باكو", 1],
+      ["زجاجة", "discrete", "زجاجة", 1],
+      ["قطعة", "discrete", "قطعة", 1],
+    ];
+    const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
+    const oldUnit = esc(ing.unitLabel);
+    const result = await Swal.fire({
+      title: `تغيير وحدة ${esc(ing.name)}`,
+      html: `<div style="text-align:right;line-height:2;font-size:0.95rem;">
+          <div>الوحدة الحالية: <b>${oldUnit}</b> — الرصيد: <b>${esc(formatStock(ing.stock, ing.unitType, ing.unitLabel))}</b></div>
+          <label>الوحدة الجديدة:</label>
+          <select id="unit-new" class="swal2-select" style="width:100%;margin:4px 0 10px;">
+            ${options.map(([v]) => `<option value="${v}">${v}</option>`).join("")}
+          </select>
+          <label>كل 1 ${oldUnit} = كام <span id="unit-new-label">جرام</span>؟</label>
+          <input id="unit-factor" type="number" min="0" step="any" class="swal2-input" style="width:100%;margin:4px 0;" placeholder="مثال: 750" />
+          <div style="font-size:0.8rem;color:#64748b;">الرصيد والوصفات وحد التنبيه والتكلفة هيتحولوا تلقائيًا.</div>
+        </div>`,
+      didOpen: () => {
+        const sel = document.getElementById("unit-new") as HTMLSelectElement;
+        const lbl = document.getElementById("unit-new-label")!;
+        sel.addEventListener("change", () => (lbl.textContent = sel.value));
+      },
+      preConfirm: () => {
+        const sel = (document.getElementById("unit-new") as HTMLSelectElement).value;
+        const n = parseFloat((document.getElementById("unit-factor") as HTMLInputElement).value);
+        if (isNaN(n) || n <= 0) {
+          Swal.showValidationMessage("الرجاء إدخال رقم أكبر من الصفر.");
+          return false;
+        }
+        const opt = options.find(([v]) => v === sel)!;
+        return { unitType: opt[1], unitLabel: opt[2], factor: n * opt[3], shown: `${n} ${sel}` };
+      },
+      showCancelButton: true,
+      confirmButtonText: "متابعة",
+      cancelButtonText: "إلغاء",
+      confirmButtonColor: "#22c55e",
+      cancelButtonColor: "#6b7280",
+      reverseButtons: true,
+    });
+    if (!result.isConfirmed || !result.value) return;
+    const { unitType, unitLabel, factor, shown } = result.value;
+
+    const usedIn = products.filter((p) => p.recipe.some((r) => r.ingredientId === ing.id)).length;
+    const newStock = formatStock(ing.stock * factor, unitType, unitLabel);
+    const confirm = await Swal.fire({
+      title: "تأكيد تغيير الوحدة",
+      html: `<div style="text-align:right;line-height:2;">
+          <div>1 ${oldUnit} = <b>${esc(shown)}</b></div>
+          <div>الرصيد الجديد: <b>${esc(newStock)}</b></div>
+          <div>الوصفات اللي هتتحوّل: <b>${usedIn}</b> منتج</div>
+        </div>`,
+      icon: "warning",
+      showCancelButton: true,
+      confirmButtonText: "تأكيد",
+      cancelButtonText: "رجوع",
+      confirmButtonColor: "#22c55e",
+      cancelButtonColor: "#6b7280",
+      reverseButtons: true,
+    });
+    if (!confirm.isConfirmed) return;
+    onChangeUnit(ing.id, unitType, unitLabel, factor);
+  };
+
+  // Define the package the material is bought in: its name and how many
+  // g / ml / pieces one package holds. Blank size clears it.
+  const handleEditPackage = async (ing: Ingredient) => {
+    const labels = ["زجاجة", "علبة", "كيس", "باكو", "كرتونة", "جركن", "شوال"];
+    const base = ing.unitLabel;
+    const current = ing.packageLabel || labels[0];
+    const result = await Swal.fire({
+      title: `عبوة ${ing.name}`,
+      html: `<div style="text-align:right;line-height:2;font-size:0.95rem;">
+          <label>نوع العبوة:</label>
+          <select id="pkg-label" class="swal2-select" style="width:100%;margin:4px 0 10px;">
+            ${labels.map((l) => `<option value="${l}" ${l === current ? "selected" : ""}>${l}</option>`).join("")}
+          </select>
+          <label>العبوة الواحدة فيها كام ${base}؟</label>
+          <input id="pkg-size" type="number" min="0" step="any" class="swal2-input" style="width:100%;margin:4px 0;"
+            placeholder="مثال: 750" value="${ing.packageSize || ""}" />
+          <div style="font-size:0.8rem;color:#64748b;">اتركها فاضية لإلغاء العبوة. الرصيد والوصفات هيفضلوا بال${base}.</div>
+        </div>`,
+      preConfirm: () => {
+        const label = (document.getElementById("pkg-label") as HTMLSelectElement).value;
+        const raw = (document.getElementById("pkg-size") as HTMLInputElement).value.trim();
+        const size = raw === "" ? 0 : parseFloat(raw);
+        if (isNaN(size) || size < 0) {
+          Swal.showValidationMessage("الرجاء إدخال رقم صحيح.");
+          return false;
+        }
+        return { label, size };
+      },
+      showCancelButton: true,
+      confirmButtonText: "حفظ",
+      cancelButtonText: "إلغاء",
+      confirmButtonColor: "#22c55e",
+      cancelButtonColor: "#6b7280",
+      reverseButtons: true,
+    });
+    if (!result.isConfirmed || !result.value) return;
+    const { label, size } = result.value;
+    onSetPackage(ing.id, size, label);
+    toast.success(size > 0 ? `تم: 1 ${label} = ${size} ${base}` : "تم إلغاء العبوة.");
+  };
+
   const handleStartRestock = (ing: Ingredient, mode: "add" | "set" = "add") => {
     setRestockIngId(ing.id);
     setRestockMode(mode);
-    // "set" pre-fills the current stock in the chosen display unit
-    const big = ing.unitType !== "discrete";
-    setRestockAmount(mode === "set" ? String(big ? ing.stock / 1000 : ing.stock) : "");
-    if (ing.unitType === "weight") {
-      setRestockUnit("كجم");
+    // Default to the same base unit used everywhere else (recipes, stock), so a
+    // number typed in grams/ml isn't silently multiplied by 1000.
+    // "set" pre-fills the current stock in that unit.
+    // Purchases ("add") default to whole packages when one is set (6 زجاجات);
+    // the confirm dialog shows the converted ml/g before saving.
+    setRestockAmount(mode === "set" ? String(ing.stock) : "");
+    if (mode === "add" && ing.packageSize) {
+      setRestockUnit(PKG_UNIT);
+    } else if (ing.unitType === "weight") {
+      setRestockUnit("جرام");
     } else if (ing.unitType === "liquid") {
-      setRestockUnit("لتر");
+      setRestockUnit("مل");
     } else {
       setRestockUnit(ing.unitLabel);
     }
@@ -1317,6 +1514,22 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
                     </div>
                   </div>
 
+                  <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
+                    <label style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>
+                      التكلفة لكل 1 {costUnit(ingUnitType, ingUnitLabel).label} (ج.م) <span style={{ fontWeight: "normal" }}>(اختياري)</span>:
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      className="search-input"
+                      value={ingCost}
+                      onChange={(e) => setIngCost(e.target.value)}
+                      placeholder="0.00"
+                      style={{ padding: "8px 12px" }}
+                    />
+                  </div>
+
                   <button type="submit" className="btn-primary" style={{ width: "100%", padding: "10px" }}>
                     حفظ الخامة الجديدة
                   </button>
@@ -1347,7 +1560,24 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
                             الرصيد الحالي: <span style={{ fontWeight: "bold", color: ing.stock <= ing.minStockAlert ? "var(--danger-color)" : "var(--text-primary)" }}>
                               {formatStock(ing.stock, ing.unitType, ing.unitLabel)}
                             </span>
+                            {formatPackages(ing) && <span> ({formatPackages(ing)})</span>}
                           </span>
+                          <span style={{ display: "block", fontSize: "0.75rem", color: "var(--text-secondary)" }}>
+                            التكلفة:{" "}
+                            {ing.costPerUnit ? (
+                              <b style={{ color: "var(--text-primary)" }}>
+                                {+(ing.costPerUnit * costUnit(ing.unitType, ing.unitLabel).factor).toFixed(2)} ج.م / {costUnit(ing.unitType, ing.unitLabel).label}
+                                {!!ing.packageSize && ` — ${+(ing.costPerUnit * ing.packageSize).toFixed(2)} ج.م / ${ing.packageLabel || "عبوة"}`}
+                              </b>
+                            ) : (
+                              <span style={{ color: "#f59e0b" }}>غير محددة</span>
+                            )}
+                          </span>
+                          {!!ing.packageSize && (
+                            <span style={{ display: "block", fontSize: "0.75rem", color: "var(--text-secondary)" }}>
+                              العبوة: 1 {ing.packageLabel || "عبوة"} = {ing.packageSize} {ing.unitLabel}
+                            </span>
+                          )}
                         </div>
                         
                         <div style={{ display: "flex", gap: "12px" }}>
@@ -1376,6 +1606,45 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
                             }}
                           >
                             تعديل الرصيد
+                          </button>
+                          <button
+                            onClick={() => handleEditCost(ing)}
+                            style={{
+                              background: "none",
+                              border: "none",
+                              color: "var(--text-primary)",
+                              cursor: "pointer",
+                              fontSize: "0.85rem",
+                              fontWeight: "bold"
+                            }}
+                          >
+                            التكلفة
+                          </button>
+                          <button
+                            onClick={() => handleChangeUnit(ing)}
+                            style={{
+                              background: "none",
+                              border: "none",
+                              color: "var(--text-primary)",
+                              cursor: "pointer",
+                              fontSize: "0.85rem",
+                              fontWeight: "bold"
+                            }}
+                          >
+                            الوحدة
+                          </button>
+                          <button
+                            onClick={() => handleEditPackage(ing)}
+                            style={{
+                              background: "none",
+                              border: "none",
+                              color: "var(--text-primary)",
+                              cursor: "pointer",
+                              fontSize: "0.85rem",
+                              fontWeight: "bold"
+                            }}
+                          >
+                            العبوة
                           </button>
                           <button
                             onClick={() => handleResetStock(ing)}
@@ -1466,8 +1735,9 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
                                 fontSize: "0.85rem"
                               }}
                             >
-                              <option value="كجم">كجم</option>
                               <option value="جرام">جرام</option>
+                              <option value="كجم">كجم</option>
+                              {!!ing.packageSize && <option value={PKG_UNIT}>{ing.packageLabel || "عبوة"}</option>}
                             </select>
                           )}
 
@@ -1484,16 +1754,33 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
                                 fontSize: "0.85rem"
                               }}
                             >
-                              <option value="لتر">لتر</option>
                               <option value="مل">مل</option>
+                              <option value="لتر">لتر</option>
+                              {!!ing.packageSize && <option value={PKG_UNIT}>{ing.packageLabel || "عبوة"}</option>}
                             </select>
                           )}
 
-                          {ing.unitType === "discrete" && (
+                          {ing.unitType === "discrete" && (ing.packageSize ? (
+                            <select
+                              value={restockUnit}
+                              onChange={(e) => setRestockUnit(e.target.value)}
+                              style={{
+                                padding: "4px 8px",
+                                borderRadius: "4px",
+                                border: "1px solid var(--border-color)",
+                                backgroundColor: "var(--bg-tertiary)",
+                                color: "var(--text-primary)",
+                                fontSize: "0.85rem"
+                              }}
+                            >
+                              <option value={ing.unitLabel}>{ing.unitLabel}</option>
+                              <option value={PKG_UNIT}>{ing.packageLabel || "عبوة"}</option>
+                            </select>
+                          ) : (
                             <span style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>
                               {ing.unitLabel}
                             </span>
-                          )}
+                          ))}
 
                           <button
                             onClick={() => handleRestockSubmit(ing)}
