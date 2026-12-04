@@ -126,6 +126,9 @@ export const InvoiceHistoryModal: React.FC<Props> = ({
       taxRate,
       tax: o.tax,
       total: o.total,
+      customerName: o.customer_name || undefined,
+      paidAmount: o.paid_amount,
+      remainingAmount: o.remaining_amount,
       copyNote: "REPRINT",
     });
     smartPrint(printerName, text)
@@ -250,7 +253,14 @@ export const InvoiceHistoryModal: React.FC<Props> = ({
                         }}
                         onClick={() => setOpenId(openId === o.id ? null : o.id)}
                       >
-                        <td style={{ ...td, fontWeight: "bold" }}>#{o.order_number}</td>
+                        <td style={{ ...td, fontWeight: "bold" }}>
+                          #{o.order_number}
+                          {o.customer_name && (
+                            <div style={{ fontSize: "0.72rem", fontWeight: "normal", color: "var(--text-secondary)" }}>
+                              👤 {o.customer_name}
+                            </div>
+                          )}
+                        </td>
                         <td style={{ ...td, direction: "ltr", textAlign: "right", fontSize: "0.78rem" }}>{new Date(o.created_at).toLocaleString("ar-EG")}</td>
                         <td style={td}>{o.cashier || "—"}</td>
                         <td style={td}>
@@ -265,7 +275,14 @@ export const InvoiceHistoryModal: React.FC<Props> = ({
                             {api.paymentMethodLabel(o.payment_method)}
                           </span>
                         </td>
-                        <td style={{ ...td, fontWeight: "bold" }}>{money(o.total)} ج.م</td>
+                        <td style={{ ...td, fontWeight: "bold" }}>
+                          {money(o.total)} ج.م
+                          {o.remaining_amount > 0.005 && (
+                            <div style={{ fontSize: "0.72rem", color: "var(--warning-color)", fontWeight: "bold" }}>
+                              متبقي: {money(o.remaining_amount)}
+                            </div>
+                          )}
+                        </td>
                         <td style={{ ...td, textAlign: "left" }}>
                           <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
                             <button
@@ -303,6 +320,17 @@ export const InvoiceHistoryModal: React.FC<Props> = ({
                                 <span>الإجمالي</span>
                                 <span>{money(o.total)} ج.م</span>
                               </div>
+                              {(o.customer_name || o.remaining_amount > 0.005) && (
+                                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.82rem", padding: "4px 0 0", color: "var(--text-secondary)" }}>
+                                  <span>{o.customer_name ? `العميل: ${o.customer_name}` : ""}</span>
+                                  <span>
+                                    المدفوع: <strong style={{ color: "var(--success-color)" }}>{money(o.paid_amount)}</strong>
+                                    {o.remaining_amount > 0.005 && (
+                                      <> • المتبقي: <strong style={{ color: "var(--warning-color)" }}>{money(o.remaining_amount)}</strong></>
+                                    )}
+                                  </span>
+                                </div>
+                              )}
 
                               {/* Invoice Actions bar */}
                               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "12px", paddingTop: "10px", borderTop: "1px solid var(--border-color)", flexWrap: "wrap", gap: "8px" }}>

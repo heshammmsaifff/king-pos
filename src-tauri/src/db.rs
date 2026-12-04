@@ -49,6 +49,15 @@ pub fn open(path: &Path) -> DbResult<Connection> {
         "ALTER TABLE raw_materials ADD COLUMN package_label TEXT NOT NULL DEFAULT ''",
         [],
     );
+    // Customer credit & partial-payment tracking on orders + BOM unit cost snapshot on items.
+    let _ = conn.execute("ALTER TABLE orders ADD COLUMN customer_id TEXT", []);
+    let _ = conn.execute("ALTER TABLE orders ADD COLUMN paid_amount REAL NOT NULL DEFAULT 0", []);
+    let _ = conn.execute("ALTER TABLE orders ADD COLUMN remaining_amount REAL NOT NULL DEFAULT 0", []);
+    let _ = conn.execute("ALTER TABLE order_items ADD COLUMN unit_cost REAL NOT NULL DEFAULT 0", []);
+    let _ = conn.execute(
+        "UPDATE orders SET paid_amount = total WHERE status = 'paid' AND paid_amount = 0 AND remaining_amount = 0",
+        [],
+    );
     // Backfill positions for rows created before the `position` column existed so
     // ordering is stable (rowid order ≈ creation order).
     let _ = conn.execute(
@@ -57,6 +66,7 @@ pub fn open(path: &Path) -> DbResult<Connection> {
     );
     seed_if_empty(&conn)?;
     backfill_stock_movements(&conn)?;
+    backfill_order_item_costs(&conn)?;
     Ok(conn)
 }
 
@@ -232,6 +242,50 @@ fn init_schema(conn: &Connection) -> DbResult<()> {
             value        REAL NOT NULL DEFAULT 0,
             created_at   TEXT NOT NULL
         );
+
+        -- Suppliers ("التجار"): stock deliveries and payments owed/paid.
+        CREATE TABLE IF NOT EXISTS suppliers (
+            id              TEXT PRIMARY KEY,
+            name            TEXT NOT NULL,
+            phone           TEXT NOT NULL DEFAULT '',
+            notes           TEXT NOT NULL DEFAULT '',
+            opening_balance REAL NOT NULL DEFAULT 0,
+            created_at      TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS supplier_transactions (
+            id          TEXT PRIMARY KEY,
+            supplier_id TEXT NOT NULL,
+            kind        TEXT NOT NULL,
+            amount      REAL NOT NULL DEFAULT 0,
+            paid_amount REAL NOT NULL DEFAULT 0,
+            description TEXT NOT NULL DEFAULT '',
+            cashier     TEXT,
+            created_at  TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_supplier_tx_sup ON supplier_transactions(supplier_id, created_at);
+
+        -- Customers ("العملاء"): optional assignment on orders, partial payments & balances.
+        CREATE TABLE IF NOT EXISTS customers (
+            id              TEXT PRIMARY KEY,
+            name            TEXT NOT NULL,
+            phone           TEXT NOT NULL DEFAULT '',
+            notes           TEXT NOT NULL DEFAULT '',
+            opening_balance REAL NOT NULL DEFAULT 0,
+            created_at      TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS customer_payments (
+            id             TEXT PRIMARY KEY,
+            customer_id    TEXT NOT NULL,
+            amount         REAL NOT NULL DEFAULT 0,
+            payment_method TEXT NOT NULL DEFAULT 'cash',
+            note           TEXT NOT NULL DEFAULT '',
+            cashier        TEXT,
+            shift_id       TEXT,
+            created_at     TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_customer_pay_cust ON customer_payments(customer_id, created_at);
         "#,
     )
 }
@@ -298,6 +352,26 @@ fn backfill_stock_movements(conn: &Connection) -> DbResult<()> {
          JOIN product_ingredients pi ON pi.product_id=w.product_id
          JOIN raw_materials rm ON rm.id=pi.raw_material_id;
          INSERT INTO settings (key, value) VALUES ('stock_movements_backfilled', 'true')
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
+    )
+}
+
+/// One-time: populate `order_items.unit_cost` on historical orders from current
+/// BOM material costs so profit reports cover past orders too.
+fn backfill_order_item_costs(conn: &Connection) -> DbResult<()> {
+    if get_setting(conn, "order_item_costs_backfilled")?.is_some() {
+        return Ok(());
+    }
+    conn.execute_batch(
+        "UPDATE order_items
+         SET unit_cost = COALESCE((
+             SELECT SUM(pi.quantity_required * rm.cost_per_unit)
+             FROM product_ingredients pi
+             JOIN raw_materials rm ON rm.id = pi.raw_material_id
+             WHERE pi.product_id = order_items.product_id
+         ), 0)
+         WHERE unit_cost = 0;
+         INSERT INTO settings (key, value) VALUES ('order_item_costs_backfilled', 'true')
          ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
     )
 }
@@ -854,9 +928,19 @@ pub fn create_order(conn: &mut Connection, order: &NewOrder) -> DbResult<OrderRe
 
         subtotal += price * item.quantity as f64;
 
+        // Snapshot the product's BOM material cost per 1 unit at the time of sale.
+        let unit_cost: f64 = tx.query_row(
+            "SELECT COALESCE(SUM(pi.quantity_required * rm.cost_per_unit), 0)
+             FROM product_ingredients pi
+             JOIN raw_materials rm ON rm.id = pi.raw_material_id
+             WHERE pi.product_id = ?1",
+            [&item.product_id],
+            |r| r.get(0),
+        )?;
+
         tx.execute(
-            "INSERT INTO order_items (id, order_id, product_id, product_name, quantity, price, destination, notes)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO order_items (id, order_id, product_id, product_name, quantity, price, destination, notes, unit_cost)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 uuid::Uuid::new_v4().to_string(),
                 order_id,
@@ -865,7 +949,8 @@ pub fn create_order(conn: &mut Connection, order: &NewOrder) -> DbResult<OrderRe
                 item.quantity,
                 price,
                 destination,
-                item.notes
+                item.notes,
+                unit_cost
             ],
         )?;
 
@@ -879,6 +964,7 @@ pub fn create_order(conn: &mut Connection, order: &NewOrder) -> DbResult<OrderRe
             price,
             destination,
             notes: item.notes.clone(),
+            unit_cost,
         });
     }
 
@@ -891,9 +977,18 @@ pub fn create_order(conn: &mut Connection, order: &NewOrder) -> DbResult<OrderRe
     let room_charge = order.room_charge.max(0.0);
     let total = taxable + tax + room_charge;
 
+    let (actual_paid, remaining_amount) = if order.customer_id.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false) {
+        let requested = order.paid_amount.unwrap_or(total);
+        let paid_clamped = requested.clamp(0.0, total);
+        let rem = (total - paid_clamped).max(0.0);
+        (paid_clamped, rem)
+    } else {
+        (total, 0.0)
+    };
+
     tx.execute(
-        "INSERT INTO orders (id, order_number, type, table_id, status, payment_method, subtotal, discount, tax, total, cashier, source, created_at, synced, room_charge, shift_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 0, ?14, ?15)",
+        "INSERT INTO orders (id, order_number, type, table_id, status, payment_method, subtotal, discount, tax, total, cashier, source, created_at, synced, room_charge, shift_id, customer_id, paid_amount, remaining_amount)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 0, ?14, ?15, ?16, ?17, ?18)",
         params![
             order_id,
             order_number,
@@ -909,7 +1004,10 @@ pub fn create_order(conn: &mut Connection, order: &NewOrder) -> DbResult<OrderRe
             order.source,
             created_at,
             room_charge,
-            order.shift_id
+            order.shift_id,
+            order.customer_id,
+            actual_paid,
+            remaining_amount
         ],
     )?;
 
@@ -930,6 +1028,9 @@ pub fn create_order(conn: &mut Connection, order: &NewOrder) -> DbResult<OrderRe
         payment_method: order.payment_method.clone(),
         low_stock,
         updated_shift: None,
+        customer_id: order.customer_id.clone(),
+        paid_amount: actual_paid,
+        remaining_amount,
     })
 }
 
@@ -1053,6 +1154,7 @@ pub fn get_pending(conn: &Connection, space_id: &str) -> DbResult<Vec<StoredOrde
             price: r.get(3)?,
             destination: r.get(4)?,
             notes: r.get(5)?,
+            unit_cost: 0.0,
         })
     })?;
     rows.collect()
@@ -1218,54 +1320,6 @@ pub fn transfer_room_session(conn: &Connection, from_id: &str, to_id: &str) -> D
 }
 
 // ---------------------------------------------------------------------------
-// Deletion / void audit log (append-only, no delete command by design)
-// ---------------------------------------------------------------------------
-
-pub fn add_deletion_log(
-    conn: &Connection,
-    cashier_name: &str,
-    space_name: &str,
-    action_type: &str,
-    product_name: &str,
-    details: &str,
-) -> DbResult<()> {
-    conn.execute(
-        "INSERT INTO deletion_logs (id, created_at, cashier_name, space_name, action_type, product_name, details)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![
-            uuid::Uuid::new_v4().to_string(),
-            Utc::now().to_rfc3339(),
-            cashier_name,
-            space_name,
-            action_type,
-            product_name,
-            details
-        ],
-    )?;
-    Ok(())
-}
-
-/// The void/deletion audit trail, newest first.
-pub fn get_deletion_logs(conn: &Connection) -> DbResult<Vec<serde_json::Value>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, created_at, cashier_name, space_name, action_type, product_name, details
-         FROM deletion_logs ORDER BY created_at DESC LIMIT 2000",
-    )?;
-    let rows = stmt.query_map([], |r| {
-        Ok(serde_json::json!({
-            "id": r.get::<_, String>(0)?,
-            "created_at": r.get::<_, String>(1)?,
-            "cashier_name": r.get::<_, String>(2)?,
-            "space_name": r.get::<_, String>(3)?,
-            "action_type": r.get::<_, String>(4)?,
-            "product_name": r.get::<_, String>(5)?,
-            "details": r.get::<_, String>(6)?,
-        }))
-    })?;
-    rows.collect()
-}
-
-// ---------------------------------------------------------------------------
 // Expenses
 // ---------------------------------------------------------------------------
 
@@ -1422,19 +1476,38 @@ pub fn report_sales(
 
     let summary = conn.query_row(
         "SELECT COUNT(*), COALESCE(SUM(subtotal),0), COALESCE(SUM(tax),0), COALESCE(SUM(total),0),
-                COALESCE(SUM(CASE WHEN payment_method='cash' THEN total ELSE 0 END),0),
-                COALESCE(SUM(CASE WHEN payment_method IS NOT NULL AND payment_method<>'cash' THEN total ELSE 0 END),0),
-                COALESCE(SUM(room_charge),0)
+                COALESCE(SUM(CASE WHEN payment_method='cash' THEN paid_amount ELSE 0 END),0),
+                COALESCE(SUM(CASE WHEN payment_method IS NOT NULL AND payment_method<>'cash' THEN paid_amount ELSE 0 END),0),
+                COALESCE(SUM(room_charge),0),
+                COALESCE(SUM(discount),0),
+                COALESCE(SUM(paid_amount),0),
+                COALESCE(SUM(remaining_amount),0)
          FROM orders WHERE status='paid' AND created_at >= ?1 AND created_at <= ?2",
         params![from, to],
         |r| {
             let count: i64 = r.get(0)?;
+            let subtotal: f64 = r.get(1)?;
             let total: f64 = r.get(3)?;
+            let discount: f64 = r.get(7)?;
+            let net_sales = (subtotal - discount).max(0.0);
+            let total_cost: f64 = conn.query_row(
+                "SELECT COALESCE(SUM(oi.quantity * oi.unit_cost), 0)
+                 FROM order_items oi JOIN orders o ON oi.order_id = o.id
+                 WHERE o.status='paid' AND o.created_at >= ?1 AND o.created_at <= ?2",
+                params![from, to],
+                |cr| cr.get(0),
+            ).unwrap_or(0.0);
             Ok(serde_json::json!({
                 "order_count": count,
-                "subtotal": r.get::<_, f64>(1)?,
+                "subtotal": subtotal,
+                "discount": discount,
+                "net_sales": net_sales,
+                "total_cost": total_cost,
+                "total_profit": net_sales - total_cost,
                 "tax": r.get::<_, f64>(2)?,
                 "total": total,
+                "collected": r.get::<_, f64>(8)?,
+                "remaining": r.get::<_, f64>(9)?,
                 "cash": r.get::<_, f64>(4)?,
                 // "card" = every non-cash (electronic) method, for backwards compat.
                 "card": r.get::<_, f64>(5)?,
@@ -1496,12 +1569,15 @@ pub fn report_sales(
         __rows
     }?;
 
-    // Every sold product (not just the top ones) with its destination and
-    // category, so the UI can filter bar vs kitchen and search by name.
+    // Every sold product with its net revenue (after order discount), BOM cost,
+    // and net profit.
     let by_product = {
         let mut s = conn.prepare(
             "SELECT oi.product_id, oi.product_name, SUM(oi.quantity),
-                    SUM(oi.quantity*oi.price), oi.destination,
+                    SUM(oi.quantity*oi.price),
+                    SUM(oi.quantity*oi.price * CASE WHEN o.subtotal > 0 THEN (o.subtotal - o.discount) / o.subtotal ELSE 1.0 END),
+                    SUM(oi.quantity*oi.unit_cost),
+                    oi.destination,
                     COALESCE(c.name,'بدون تصنيف')
              FROM order_items oi JOIN orders o ON oi.order_id=o.id
              LEFT JOIN products p ON p.id=oi.product_id
@@ -1510,13 +1586,23 @@ pub fn report_sales(
              GROUP BY oi.product_id, oi.destination ORDER BY SUM(oi.quantity) DESC",
         )?;
         let __rows = s.query_map(params![from, to], |r| {
+            let qty: i64 = r.get(2)?;
+            let gross_rev: f64 = r.get(3)?;
+            let net_rev: f64 = r.get(4)?;
+            let cost: f64 = r.get(5)?;
+            let qf = if qty > 0 { qty as f64 } else { 1.0 };
             Ok(serde_json::json!({
                 "product_id": r.get::<_, Option<String>>(0)?,
                 "name": r.get::<_, String>(1)?,
-                "qty": r.get::<_, i64>(2)?,
-                "revenue": r.get::<_, f64>(3)?,
-                "destination": r.get::<_, String>(4)?,
-                "category": r.get::<_, String>(5)?,
+                "qty": qty,
+                "gross_revenue": gross_rev,
+                "revenue": net_rev,
+                "cost": cost,
+                "profit": net_rev - cost,
+                "avg_price": net_rev / qf,
+                "unit_cost": cost / qf,
+                "destination": r.get::<_, String>(6)?,
+                "category": r.get::<_, String>(7)?,
             }))
         })?
         .collect::<DbResult<Vec<_>>>();
@@ -1682,12 +1768,18 @@ pub fn list_orders(conn: &Connection, from: &str, to: &str) -> DbResult<Vec<serd
         String,
         Option<String>,
         Option<String>,
+        Option<String>,
+        Option<String>,
+        f64,
+        f64,
     )> = {
         let mut s = conn.prepare(
             "SELECT o.id, o.order_number, o.type, o.table_id, o.payment_method, o.subtotal, o.discount, o.tax, o.total,
-                    o.room_charge, o.cashier, o.created_at, o.shift_id, tr.name
+                    o.room_charge, o.cashier, o.created_at, o.shift_id, tr.name,
+                    o.customer_id, c.name, o.paid_amount, o.remaining_amount
              FROM orders o
              LEFT JOIN tables_and_rooms tr ON tr.id = o.table_id
+             LEFT JOIN customers c ON c.id = o.customer_id
              WHERE o.status='paid' AND o.created_at >= ?1 AND o.created_at <= ?2
              ORDER BY o.created_at DESC",
         )?;
@@ -1697,6 +1789,7 @@ pub fn list_orders(conn: &Connection, from: &str, to: &str) -> DbResult<Vec<serd
                     r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?,
                     r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?,
                     r.get(10)?, r.get(11)?, r.get(12)?, r.get(13)?,
+                    r.get(14)?, r.get(15)?, r.get(16)?, r.get(17)?,
                 ))
             })?
             .collect::<DbResult<Vec<_>>>();
@@ -1704,10 +1797,10 @@ pub fn list_orders(conn: &Connection, from: &str, to: &str) -> DbResult<Vec<serd
     }?;
 
     let mut out = Vec::with_capacity(orders.len());
-    for (id, number, otype, table_id, method, subtotal, discount, tax, total, room_charge, cashier, created_at, shift_id, table_name) in orders {
+    for (id, number, otype, table_id, method, subtotal, discount, tax, total, room_charge, cashier, created_at, shift_id, table_name, customer_id, customer_name, paid_amount, remaining_amount) in orders {
         let items: Vec<serde_json::Value> = {
             let mut s = conn.prepare(
-                "SELECT product_name, quantity, price, destination, notes
+                "SELECT product_name, quantity, price, destination, notes, unit_cost
                  FROM order_items WHERE order_id = ?1",
             )?;
             let v = s
@@ -1718,6 +1811,7 @@ pub fn list_orders(conn: &Connection, from: &str, to: &str) -> DbResult<Vec<serd
                         "price": r.get::<_, f64>(2)?,
                         "destination": r.get::<_, String>(3)?,
                         "notes": r.get::<_, String>(4)?,
+                        "unit_cost": r.get::<_, f64>(5)?,
                     }))
                 })?
                 .collect::<DbResult<Vec<_>>>();
@@ -1730,6 +1824,10 @@ pub fn list_orders(conn: &Connection, from: &str, to: &str) -> DbResult<Vec<serd
             "order_type": otype,
             "table_id": table_id,
             "table_name": table_name,
+            "customer_id": customer_id,
+            "customer_name": customer_name,
+            "paid_amount": paid_amount,
+            "remaining_amount": remaining_amount,
             "payment_method": method,
             "subtotal": subtotal,
             "discount": discount,
@@ -1751,12 +1849,13 @@ pub fn update_order_payment_method(
     order_id: &str,
     new_method: &str,
 ) -> DbResult<serde_json::Value> {
-    // 1. Fetch current order
-    let (old_method, total, shift_id, source): (Option<String>, f64, Option<String>, Option<String>) = conn.query_row(
-        "SELECT payment_method, total, shift_id, source FROM orders WHERE id = ?1",
+    // 1. Fetch current order (move the collected `paid_amount` when switching cash <-> card).
+    let (old_method, total, paid_amount, remaining_amount, shift_id, source): (Option<String>, f64, f64, f64, Option<String>, Option<String>) = conn.query_row(
+        "SELECT payment_method, total, paid_amount, remaining_amount, shift_id, source FROM orders WHERE id = ?1",
         [order_id],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
     )?;
+    let moved_amount = if paid_amount > 0.0 || remaining_amount > 0.0 { paid_amount } else { total };
 
     let old_method_str = old_method.unwrap_or_else(|| "cash".to_string());
     let source_str = source.unwrap_or_else(|| "cashier".to_string());
@@ -1792,24 +1891,24 @@ pub fn update_order_payment_method(
                     if old_is_cash && !new_is_cash {
                         // Moving from cash to electronic (card/visa/instapay/vodafone_cash)
                         if source_str == "cashier" {
-                            shift["totalSalesCash"] = serde_json::json!((old_cash - total).max(0.0));
-                            shift["totalSalesCard"] = serde_json::json!(old_card + total);
+                            shift["totalSalesCash"] = serde_json::json!((old_cash - moved_amount).max(0.0));
+                            shift["totalSalesCard"] = serde_json::json!(old_card + moved_amount);
                         } else {
                             // captain takeaway
-                            shift["captainTakeaway"] = serde_json::json!((old_cap - total).max(0.0));
-                            shift["captainTakeawayCard"] = serde_json::json!(old_cap_card + total);
-                            shift["totalSalesCard"] = serde_json::json!(old_card + total);
+                            shift["captainTakeaway"] = serde_json::json!((old_cap - moved_amount).max(0.0));
+                            shift["captainTakeawayCard"] = serde_json::json!(old_cap_card + moved_amount);
+                            shift["totalSalesCard"] = serde_json::json!(old_card + moved_amount);
                         }
                     } else if !old_is_cash && new_is_cash {
                         // Moving from electronic to cash
                         if source_str == "cashier" {
-                            shift["totalSalesCard"] = serde_json::json!((old_card - total).max(0.0));
-                            shift["totalSalesCash"] = serde_json::json!(old_cash + total);
+                            shift["totalSalesCard"] = serde_json::json!((old_card - moved_amount).max(0.0));
+                            shift["totalSalesCash"] = serde_json::json!(old_cash + moved_amount);
                         } else {
                             // captain takeaway
-                            shift["totalSalesCard"] = serde_json::json!((old_card - total).max(0.0));
-                            shift["captainTakeawayCard"] = serde_json::json!((old_cap_card - total).max(0.0));
-                            shift["captainTakeaway"] = serde_json::json!(old_cap + total);
+                            shift["totalSalesCard"] = serde_json::json!((old_card - moved_amount).max(0.0));
+                            shift["captainTakeawayCard"] = serde_json::json!((old_cap_card - moved_amount).max(0.0));
+                            shift["captainTakeaway"] = serde_json::json!(old_cap + moved_amount);
                         }
                     }
 
@@ -1829,5 +1928,311 @@ pub fn update_order_payment_method(
         "payment_method": new_method,
         "updated_shift": updated_shift_json,
     }))
+}
+
+// ---------------------------------------------------------------------------
+// Suppliers ("التجار والموردين")
+// ---------------------------------------------------------------------------
+
+pub fn list_suppliers(conn: &Connection) -> DbResult<Vec<serde_json::Value>> {
+    let mut s = conn.prepare(
+        "SELECT sup.id, sup.name, sup.phone, sup.notes, sup.opening_balance, sup.created_at,
+                COALESCE((SELECT SUM(amount) FROM supplier_transactions WHERE supplier_id = sup.id), 0),
+                COALESCE((SELECT SUM(paid_amount) FROM supplier_transactions WHERE supplier_id = sup.id), 0)
+         FROM suppliers sup
+         ORDER BY sup.name",
+    )?;
+    let rows = s.query_map([], |r| {
+        let opening: f64 = r.get(4)?;
+        let purchases: f64 = r.get(6)?;
+        let paid: f64 = r.get(7)?;
+        let balance = opening + purchases - paid;
+        Ok(serde_json::json!({
+            "id": r.get::<_, String>(0)?,
+            "name": r.get::<_, String>(1)?,
+            "phone": r.get::<_, String>(2)?,
+            "notes": r.get::<_, String>(3)?,
+            "opening_balance": opening,
+            "created_at": r.get::<_, String>(5)?,
+            "total_purchases": opening + purchases,
+            "total_paid": paid,
+            "balance": balance,
+        }))
+    })?;
+    rows.collect()
+}
+
+pub fn save_supplier(
+    conn: &Connection,
+    id: &str,
+    name: &str,
+    phone: &str,
+    notes: &str,
+    opening_balance: f64,
+) -> DbResult<String> {
+    let sup_id = if id.trim().is_empty() {
+        format!("sup_{}", uuid::Uuid::new_v4())
+    } else {
+        id.to_string()
+    };
+    let created_at = Utc::now().to_rfc3339();
+    conn.execute(
+        "INSERT INTO suppliers (id, name, phone, notes, opening_balance, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name,
+            phone = excluded.phone,
+            notes = excluded.notes,
+            opening_balance = excluded.opening_balance",
+        params![sup_id, name.trim(), phone.trim(), notes.trim(), opening_balance.max(0.0), created_at],
+    )?;
+    Ok(sup_id)
+}
+
+pub fn delete_supplier(conn: &mut Connection, id: &str) -> DbResult<()> {
+    let tx = conn.transaction()?;
+    tx.execute("DELETE FROM supplier_transactions WHERE supplier_id = ?1", [id])?;
+    tx.execute("DELETE FROM suppliers WHERE id = ?1", [id])?;
+    tx.commit()
+}
+
+pub fn add_supplier_transaction(
+    conn: &Connection,
+    supplier_id: &str,
+    kind: &str,
+    amount: f64,
+    paid_amount: f64,
+    description: &str,
+    cashier: Option<&str>,
+) -> DbResult<()> {
+    let tx_id = uuid::Uuid::new_v4().to_string();
+    let created_at = Utc::now().to_rfc3339();
+    let (amt, paid) = if kind == "payment" {
+        (0.0, paid_amount.max(0.0))
+    } else {
+        (amount.max(0.0), paid_amount.max(0.0))
+    };
+    conn.execute(
+        "INSERT INTO supplier_transactions (id, supplier_id, kind, amount, paid_amount, description, cashier, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![tx_id, supplier_id, kind, amt, paid, description.trim(), cashier, created_at],
+    )?;
+    Ok(())
+}
+
+pub fn get_supplier_transactions(conn: &Connection, supplier_id: &str) -> DbResult<Vec<serde_json::Value>> {
+    let mut s = conn.prepare(
+        "SELECT id, supplier_id, kind, amount, paid_amount, description, cashier, created_at
+         FROM supplier_transactions WHERE supplier_id = ?1 ORDER BY created_at DESC",
+    )?;
+    let rows = s.query_map([supplier_id], |r| {
+        Ok(serde_json::json!({
+            "id": r.get::<_, String>(0)?,
+            "supplier_id": r.get::<_, String>(1)?,
+            "kind": r.get::<_, String>(2)?,
+            "amount": r.get::<_, f64>(3)?,
+            "paid_amount": r.get::<_, f64>(4)?,
+            "description": r.get::<_, String>(5)?,
+            "cashier": r.get::<_, Option<String>>(6)?,
+            "created_at": r.get::<_, String>(7)?,
+        }))
+    })?;
+    rows.collect()
+}
+
+pub fn delete_supplier_transaction(conn: &Connection, id: &str) -> DbResult<()> {
+    conn.execute("DELETE FROM supplier_transactions WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Customers ("العملاء وحساباتهم")
+// ---------------------------------------------------------------------------
+
+pub fn list_customers(conn: &Connection) -> DbResult<Vec<serde_json::Value>> {
+    let mut s = conn.prepare(
+        "SELECT c.id, c.name, c.phone, c.notes, c.opening_balance, c.created_at,
+                COALESCE((SELECT SUM(total) FROM orders WHERE customer_id = c.id AND status = 'paid'), 0),
+                COALESCE((SELECT SUM(paid_amount) FROM orders WHERE customer_id = c.id AND status = 'paid'), 0),
+                COALESCE((SELECT SUM(amount) FROM customer_payments WHERE customer_id = c.id), 0),
+                (SELECT COUNT(*) FROM orders WHERE customer_id = c.id AND status = 'paid')
+         FROM customers c
+         ORDER BY c.name",
+    )?;
+    let rows = s.query_map([], |r| {
+        let opening: f64 = r.get(4)?;
+        let orders_total: f64 = r.get(6)?;
+        let orders_paid: f64 = r.get(7)?;
+        let later_paid: f64 = r.get(8)?;
+        let total_billed = opening + orders_total;
+        let total_paid = orders_paid + later_paid;
+        let balance = total_billed - total_paid;
+        Ok(serde_json::json!({
+            "id": r.get::<_, String>(0)?,
+            "name": r.get::<_, String>(1)?,
+            "phone": r.get::<_, String>(2)?,
+            "notes": r.get::<_, String>(3)?,
+            "opening_balance": opening,
+            "created_at": r.get::<_, String>(5)?,
+            "orders_count": r.get::<_, i64>(9)?,
+            "total_billed": total_billed,
+            "total_paid": total_paid,
+            "balance": balance,
+        }))
+    })?;
+    rows.collect()
+}
+
+pub fn save_customer(
+    conn: &Connection,
+    id: &str,
+    name: &str,
+    phone: &str,
+    notes: &str,
+    opening_balance: f64,
+) -> DbResult<String> {
+    let cust_id = if id.trim().is_empty() {
+        format!("cust_{}", uuid::Uuid::new_v4())
+    } else {
+        id.to_string()
+    };
+    let created_at = Utc::now().to_rfc3339();
+    conn.execute(
+        "INSERT INTO customers (id, name, phone, notes, opening_balance, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name,
+            phone = excluded.phone,
+            notes = excluded.notes,
+            opening_balance = excluded.opening_balance",
+        params![cust_id, name.trim(), phone.trim(), notes.trim(), opening_balance.max(0.0), created_at],
+    )?;
+    Ok(cust_id)
+}
+
+pub fn delete_customer(conn: &Connection, id: &str) -> DbResult<()> {
+    let orders_count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM orders WHERE customer_id = ?1",
+        [id],
+        |r| r.get(0),
+    )?;
+    let pay_count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM customer_payments WHERE customer_id = ?1",
+        [id],
+        |r| r.get(0),
+    )?;
+    if orders_count > 0 || pay_count > 0 {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "لا يمكن حذف عميل مرتبط بفواتير أو دفعات سابقة.".to_string(),
+        ));
+    }
+    conn.execute("DELETE FROM customers WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+pub fn add_customer_payment(
+    conn: &Connection,
+    customer_id: &str,
+    amount: f64,
+    payment_method: &str,
+    note: &str,
+    cashier: Option<&str>,
+    shift_id: Option<&str>,
+) -> DbResult<serde_json::Value> {
+    let pay_amt = amount.max(0.0);
+    let pay_id = uuid::Uuid::new_v4().to_string();
+    let created_at = Utc::now().to_rfc3339();
+    conn.execute(
+        "INSERT INTO customer_payments (id, customer_id, amount, payment_method, note, cashier, shift_id, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![pay_id, customer_id, pay_amt, payment_method, note.trim(), cashier, shift_id, created_at],
+    )?;
+
+    // Also credit the open shift's collection totals if a shift_id is supplied.
+    let mut updated_shift: Option<serde_json::Value> = None;
+    if let Some(s_id) = shift_id {
+        let raw_payload: Option<String> = conn
+            .query_row("SELECT payload FROM shifts WHERE id = ?1", [s_id], |r| r.get(0))
+            .optional()?;
+        if let Some(raw) = raw_payload {
+            if let Ok(mut shift) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if payment_method == "cash" {
+                    let prev = shift.get("customerCollectionsCash").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    shift["customerCollectionsCash"] = serde_json::json!(prev + pay_amt);
+                } else {
+                    let prev = shift.get("customerCollectionsCard").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    shift["customerCollectionsCard"] = serde_json::json!(prev + pay_amt);
+                }
+                conn.execute(
+                    "UPDATE shifts SET payload = ?1 WHERE id = ?2",
+                    params![shift.to_string(), s_id],
+                )?;
+                updated_shift = Some(shift);
+            }
+        }
+    }
+
+    Ok(serde_json::json!({ "id": pay_id, "updated_shift": updated_shift }))
+}
+
+pub fn get_customer_ledger(conn: &Connection, customer_id: &str) -> DbResult<serde_json::Value> {
+    let (name, phone, notes, opening): (String, String, String, f64) = conn.query_row(
+        "SELECT name, phone, notes, opening_balance FROM customers WHERE id = ?1",
+        [customer_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )?;
+
+    let orders: Vec<serde_json::Value> = {
+        let mut s = conn.prepare(
+            "SELECT id, order_number, total, paid_amount, remaining_amount, payment_method, cashier, created_at
+             FROM orders WHERE customer_id = ?1 AND status = 'paid' ORDER BY created_at DESC",
+        )?;
+        let v = s.query_map([customer_id], |r| {
+            Ok(serde_json::json!({
+                "kind": "order",
+                "id": r.get::<_, String>(0)?,
+                "order_number": r.get::<_, i64>(1)?,
+                "total": r.get::<_, f64>(2)?,
+                "paid_amount": r.get::<_, f64>(3)?,
+                "remaining_amount": r.get::<_, f64>(4)?,
+                "payment_method": r.get::<_, Option<String>>(5)?,
+                "cashier": r.get::<_, Option<String>>(6)?,
+                "created_at": r.get::<_, String>(7)?,
+            }))
+        })?
+        .collect::<DbResult<Vec<_>>>();
+        v
+    }?;
+
+    let payments: Vec<serde_json::Value> = {
+        let mut s = conn.prepare(
+            "SELECT id, amount, payment_method, note, cashier, created_at
+             FROM customer_payments WHERE customer_id = ?1 ORDER BY created_at DESC",
+        )?;
+        let v = s.query_map([customer_id], |r| {
+            Ok(serde_json::json!({
+                "kind": "payment",
+                "id": r.get::<_, String>(0)?,
+                "amount": r.get::<_, f64>(1)?,
+                "payment_method": r.get::<_, String>(2)?,
+                "note": r.get::<_, String>(3)?,
+                "cashier": r.get::<_, Option<String>>(4)?,
+                "created_at": r.get::<_, String>(5)?,
+            }))
+        })?
+        .collect::<DbResult<Vec<_>>>();
+        v
+    }?;
+
+    Ok(serde_json::json!({
+        "customer": { "id": customer_id, "name": name, "phone": phone, "notes": notes, "opening_balance": opening },
+        "orders": orders,
+        "payments": payments,
+    }))
+}
+
+pub fn delete_customer_payment(conn: &Connection, id: &str) -> DbResult<()> {
+    conn.execute("DELETE FROM customer_payments WHERE id = ?1", [id])?;
+    Ok(())
 }
 

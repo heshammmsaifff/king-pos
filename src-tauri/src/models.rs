@@ -145,6 +145,12 @@ pub struct NewOrder {
     /// The shift this order belongs to (frontend shift id, e.g. "shift_<ms>").
     #[serde(default)]
     pub shift_id: Option<String>,
+    /// Optional customer account for credit / partial payment tracking.
+    #[serde(default)]
+    pub customer_id: Option<String>,
+    /// Actual amount paid at checkout (defaults to full total if omitted).
+    #[serde(default)]
+    pub paid_amount: Option<f64>,
 }
 
 fn default_order_type() -> String {
@@ -163,6 +169,8 @@ pub struct StoredOrderItem {
     pub price: f64,
     pub destination: String,
     pub notes: String,
+    #[serde(default)]
+    pub unit_cost: f64,
 }
 
 /// Result of creating an order.
@@ -188,4 +196,10 @@ pub struct OrderResult {
     /// The updated shift aggregate if this was a takeaway order attributed to a shift.
     #[serde(default)]
     pub updated_shift: Option<serde_json::Value>,
+    #[serde(default)]
+    pub customer_id: Option<String>,
+    #[serde(default)]
+    pub paid_amount: f64,
+    #[serde(default)]
+    pub remaining_amount: f64,
 }

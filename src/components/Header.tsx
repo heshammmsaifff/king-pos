@@ -12,6 +12,7 @@ interface HeaderProps {
   onShowExpensesList: () => void;
   onShowInvoices: () => void;
   onShowWaste: () => void;
+  onShowCustomers: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -26,6 +27,7 @@ export const Header: React.FC<HeaderProps> = ({
   onShowExpensesList,
   onShowInvoices,
   onShowWaste,
+  onShowCustomers,
 }) => {
   const [time, setTime] = useState<string>("");
 
@@ -192,6 +194,10 @@ export const Header: React.FC<HeaderProps> = ({
       <div className="header-left">
         <div className="header-clock">{time}</div>
         
+        <button className="header-btn" onClick={onShowCustomers}>
+          العملاء
+        </button>
+
         <button className="header-btn" onClick={onShowAdmin}>
           الإدارة
         </button>

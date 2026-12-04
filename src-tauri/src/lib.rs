@@ -462,27 +462,6 @@ fn delete_expense(state: State<'_, DbState>, id: String) -> Result<(), String> {
     db::delete_expense(&conn, &id).map_err(to_err)
 }
 
-/// Append an entry to the void/deletion audit trail (stored in the database).
-#[tauri::command]
-fn add_deletion_log(
-    state: State<'_, DbState>,
-    cashier_name: String,
-    space_name: String,
-    action_type: String,
-    product_name: String,
-    details: String,
-) -> Result<(), String> {
-    let conn = state.0.lock().map_err(to_err)?;
-    db::add_deletion_log(&conn, &cashier_name, &space_name, &action_type, &product_name, &details)
-        .map_err(to_err)
-}
-
-#[tauri::command]
-fn get_deletion_logs(state: State<'_, DbState>) -> Result<Vec<serde_json::Value>, String> {
-    let conn = state.0.lock().map_err(to_err)?;
-    db::get_deletion_logs(&conn).map_err(to_err)
-}
-
 #[tauri::command]
 fn report_expenses(
     state: State<'_, DbState>,
@@ -511,6 +490,136 @@ fn update_order_payment_method(
 ) -> Result<serde_json::Value, String> {
     let conn = state.0.lock().map_err(to_err)?;
     db::update_order_payment_method(&conn, &order_id, &payment_method).map_err(to_err)
+}
+
+// ---------------------------------------------------------------------------
+// Suppliers & Customers
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+fn list_suppliers(state: State<'_, DbState>) -> Result<Vec<serde_json::Value>, String> {
+    let conn = state.0.lock().map_err(to_err)?;
+    db::list_suppliers(&conn).map_err(to_err)
+}
+
+#[tauri::command]
+fn save_supplier(
+    state: State<'_, DbState>,
+    id: String,
+    name: String,
+    phone: String,
+    notes: String,
+    opening_balance: f64,
+) -> Result<String, String> {
+    let conn = state.0.lock().map_err(to_err)?;
+    db::save_supplier(&conn, &id, &name, &phone, &notes, opening_balance).map_err(to_err)
+}
+
+#[tauri::command]
+fn delete_supplier(state: State<'_, DbState>, id: String) -> Result<(), String> {
+    let mut conn = state.0.lock().map_err(to_err)?;
+    db::delete_supplier(&mut conn, &id).map_err(to_err)
+}
+
+#[tauri::command]
+fn add_supplier_transaction(
+    state: State<'_, DbState>,
+    supplier_id: String,
+    kind: String,
+    amount: f64,
+    paid_amount: f64,
+    description: String,
+    cashier: Option<String>,
+) -> Result<(), String> {
+    let conn = state.0.lock().map_err(to_err)?;
+    db::add_supplier_transaction(
+        &conn,
+        &supplier_id,
+        &kind,
+        amount,
+        paid_amount,
+        &description,
+        cashier.as_deref(),
+    )
+    .map_err(to_err)
+}
+
+#[tauri::command]
+fn get_supplier_transactions(
+    state: State<'_, DbState>,
+    supplier_id: String,
+) -> Result<Vec<serde_json::Value>, String> {
+    let conn = state.0.lock().map_err(to_err)?;
+    db::get_supplier_transactions(&conn, &supplier_id).map_err(to_err)
+}
+
+#[tauri::command]
+fn delete_supplier_transaction(state: State<'_, DbState>, id: String) -> Result<(), String> {
+    let conn = state.0.lock().map_err(to_err)?;
+    db::delete_supplier_transaction(&conn, &id).map_err(to_err)
+}
+
+#[tauri::command]
+fn list_customers(state: State<'_, DbState>) -> Result<Vec<serde_json::Value>, String> {
+    let conn = state.0.lock().map_err(to_err)?;
+    db::list_customers(&conn).map_err(to_err)
+}
+
+#[tauri::command]
+fn save_customer(
+    state: State<'_, DbState>,
+    id: String,
+    name: String,
+    phone: String,
+    notes: String,
+    opening_balance: f64,
+) -> Result<String, String> {
+    let conn = state.0.lock().map_err(to_err)?;
+    db::save_customer(&conn, &id, &name, &phone, &notes, opening_balance).map_err(to_err)
+}
+
+#[tauri::command]
+fn delete_customer(state: State<'_, DbState>, id: String) -> Result<(), String> {
+    let conn = state.0.lock().map_err(to_err)?;
+    db::delete_customer(&conn, &id).map_err(to_err)
+}
+
+#[tauri::command]
+fn add_customer_payment(
+    state: State<'_, DbState>,
+    customer_id: String,
+    amount: f64,
+    payment_method: String,
+    note: String,
+    cashier: Option<String>,
+    shift_id: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let conn = state.0.lock().map_err(to_err)?;
+    db::add_customer_payment(
+        &conn,
+        &customer_id,
+        amount,
+        &payment_method,
+        &note,
+        cashier.as_deref(),
+        shift_id.as_deref(),
+    )
+    .map_err(to_err)
+}
+
+#[tauri::command]
+fn get_customer_ledger(
+    state: State<'_, DbState>,
+    customer_id: String,
+) -> Result<serde_json::Value, String> {
+    let conn = state.0.lock().map_err(to_err)?;
+    db::get_customer_ledger(&conn, &customer_id).map_err(to_err)
+}
+
+#[tauri::command]
+fn delete_customer_payment(state: State<'_, DbState>, id: String) -> Result<(), String> {
+    let conn = state.0.lock().map_err(to_err)?;
+    db::delete_customer_payment(&conn, &id).map_err(to_err)
 }
 
 #[tauri::command]
@@ -728,11 +837,21 @@ pub fn run() {
             report_waste,
             list_orders,
             update_order_payment_method,
+            list_suppliers,
+            save_supplier,
+            delete_supplier,
+            add_supplier_transaction,
+            get_supplier_transactions,
+            delete_supplier_transaction,
+            list_customers,
+            save_customer,
+            delete_customer,
+            add_customer_payment,
+            get_customer_ledger,
+            delete_customer_payment,
             record_expense,
             update_expense,
             delete_expense,
-            add_deletion_log,
-            get_deletion_logs,
             report_expenses,
             backup_database,
             restore_database,

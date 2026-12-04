@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import toast from "react-hot-toast";
+import * as api from "../lib/api";
 import { PaymentMethod } from "../lib/api";
 
 /** One cart line, needed to enforce per-product minimum prices on a discount. */
@@ -16,6 +17,8 @@ interface PaymentModalProps {
   taxRate: number;
   /** Cart lines with their per-product minimum price (discount floor). */
   items?: DiscountItem[];
+  customers?: api.Customer[];
+  onCustomerAdded?: () => void;
   onClose: () => void;
   onPrintCopyWithOverrides?: (discountPercent: number) => void;
   onPaymentComplete: (
@@ -23,7 +26,9 @@ interface PaymentModalProps {
     amountReceived: number,
     change: number,
     printReceipt: boolean,
-    discountPercent: number
+    discountPercent: number,
+    customerId?: string | null,
+    paidAmount?: number
   ) => void;
 }
 
@@ -39,6 +44,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   taxEnabled,
   taxRate,
   items = [],
+  customers = [],
+  onCustomerAdded,
   onClose,
   onPrintCopyWithOverrides,
   onPaymentComplete,
@@ -47,12 +54,28 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const [printReceipt, setPrintReceipt] = useState<boolean>(true);
   const [discountInput, setDiscountInput] = useState<string>("");
 
+  // Optional customer account & partial/credit payment state
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string>("");
+  const [customerSearch, setCustomerSearch] = useState<string>("");
+  const [showQuickAdd, setShowQuickAdd] = useState<boolean>(false);
+  const [quickName, setQuickName] = useState<string>("");
+  const [quickPhone, setQuickPhone] = useState<string>("");
+  const [quickSaving, setQuickSaving] = useState<boolean>(false);
+  const [paidOnOrder, setPaidOnOrder] = useState<number>(0);
+  const [paidTouched, setPaidTouched] = useState<boolean>(false);
+
   // Discount % off the items subtotal; tax applies to the discounted amount.
   const discountPercent = Math.min(100, Math.max(0, parseFloat(discountInput) || 0));
   const discountAmount = subtotal * (discountPercent / 100);
   const taxable = Math.max(0, subtotal - discountAmount);
   const tax = taxEnabled ? taxable * (taxRate / 100) : 0;
   const effectiveTotal = taxable + tax;
+
+  const selectedCustomer = customers.find((c) => c.id === selectedCustomerId) || null;
+  const actualPaid = selectedCustomer
+    ? Math.min(effectiveTotal, Math.max(0, paidOnOrder))
+    : effectiveTotal;
+  const remainingOnBill = Math.max(0, effectiveTotal - actualPaid);
 
   // Largest discount % allowed given each product's minimum price floor. A
   // product with min_price = P and price = X allows at most (1 - P/X) * 100.
@@ -69,14 +92,56 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const [change, setChange] = useState<number>(0);
 
   useEffect(() => {
+    if (!paidTouched) {
+      setPaidOnOrder(effectiveTotal);
+    }
+  }, [effectiveTotal, paidTouched]);
+
+  useEffect(() => {
+    if (!selectedCustomerId) {
+      setPaidOnOrder(effectiveTotal);
+      setPaidTouched(false);
+    }
+  }, [selectedCustomerId, effectiveTotal]);
+
+  useEffect(() => {
     if (method !== "cash") {
-      setAmountReceived(effectiveTotal);
+      setAmountReceived(actualPaid);
       setChange(0);
     } else {
-      const remaining = amountReceived - effectiveTotal;
-      setChange(remaining > 0 ? remaining : 0);
+      const ch = amountReceived - actualPaid;
+      setChange(ch > 0 ? ch : 0);
     }
-  }, [amountReceived, effectiveTotal, method]);
+  }, [amountReceived, actualPaid, method]);
+
+  // Keep tendered cash matched to actualPaid when actualPaid changes (e.g. toggling credit)
+  useEffect(() => {
+    setAmountReceived(actualPaid);
+  }, [actualPaid]);
+
+  const handleQuickAddCustomer = async () => {
+    if (!quickName.trim()) {
+      toast.error("يرجى إدخال اسم العميل");
+      return;
+    }
+    setQuickSaving(true);
+    try {
+      const newId = await api.saveCustomer({
+        name: quickName.trim(),
+        phone: quickPhone.trim(),
+      });
+      toast.success("تمت إضافة العميل واختياره");
+      setShowQuickAdd(false);
+      setQuickName("");
+      setQuickPhone("");
+      setSelectedCustomerId(newId);
+      onCustomerAdded?.();
+    } catch (e: any) {
+      toast.error(e?.message || String(e));
+    } finally {
+      setQuickSaving(false);
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,26 +151,42 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       );
       return;
     }
-    if (method === "cash" && amountReceived < effectiveTotal) {
+    if (!selectedCustomer && method === "cash" && amountReceived < effectiveTotal) {
       toast.error("المبلغ المدفوع أقل من قيمة الفاتورة!");
+      return;
+    }
+    if (selectedCustomer && paidOnOrder > effectiveTotal + 0.005) {
+      toast.error("المبلغ المدفوع على الفاتورة لا يمكن أن يتجاوز إجمالي الفاتورة! لتسديد دين سابق استخدم شاشة العملاء.");
+      return;
+    }
+    if (selectedCustomer && method === "cash" && actualPaid > 0 && amountReceived < actualPaid - 0.005) {
+      toast.error("المبلغ المستلم من العميل أقل من المبلغ المطلوب دفعه الآن!");
       return;
     }
     onPaymentComplete(
       method,
-      amountReceived,
+      method === "cash" ? amountReceived : actualPaid,
       change,
       printReceipt,
-      discountPercent
+      discountPercent,
+      selectedCustomer ? selectedCustomer.id : null,
+      actualPaid
     );
   };
 
   const getQuickCashSuggestions = () => {
-    const suggestions = [effectiveTotal];
+    const suggestions = [actualPaid];
     [10, 20, 50, 100, 200, 500].forEach((amt) => {
-      if (amt > effectiveTotal && suggestions.indexOf(amt) === -1) suggestions.push(amt);
+      if (amt > actualPaid && suggestions.indexOf(amt) === -1) suggestions.push(amt);
     });
     return suggestions.sort((a, b) => a - b).slice(0, 5);
   };
+
+  const filteredCustomers = customers.filter((c) => {
+    const q = customerSearch.trim().toLowerCase();
+    if (!q) return true;
+    return c.name.toLowerCase().includes(q) || (c.phone || "").toLowerCase().includes(q);
+  });
 
   const sumRow = (label: string, value: string, color?: string, bold?: boolean) => (
     <div style={{ display: "flex", justifyContent: "space-between", fontSize: bold ? "1.05rem" : "0.9rem", fontWeight: bold ? 900 : 400, color: color || "var(--text-primary)", padding: "2px 0" }}>
@@ -158,6 +239,125 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               {sumRow("الإجمالي المطلوب:", `${effectiveTotal.toFixed(2)} ج.م`, "var(--success-color)", true)}
             </div>
 
+            {/* Optional Customer Selector */}
+            <div style={{ marginTop: "12px", padding: "10px 12px", borderRadius: "10px", backgroundColor: "var(--bg-primary)", border: "1px solid var(--border-color)" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
+                <label style={{ fontSize: "0.86rem", fontWeight: "bold" }}>العميل (اختياري — للحساب والآجل):</label>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ padding: "3px 9px", fontSize: "0.78rem" }}
+                  onClick={() => setShowQuickAdd((v) => !v)}
+                >
+                  {showQuickAdd ? "إلغاء" : "+ عميل جديد"}
+                </button>
+              </div>
+
+              {showQuickAdd && (
+                <div style={{ display: "flex", gap: "6px", marginBottom: "8px", flexWrap: "wrap" }}>
+                  <input
+                    type="text"
+                    placeholder="اسم العميل *"
+                    value={quickName}
+                    onChange={(e) => setQuickName(e.target.value)}
+                    style={{ flex: 2, minWidth: "120px", padding: "7px 10px", borderRadius: "6px", border: "1px solid var(--border-color)", backgroundColor: "var(--bg-tertiary)", color: "var(--text-primary)", fontSize: "0.85rem" }}
+                  />
+                  <input
+                    type="text"
+                    placeholder="الهاتف (اختياري)"
+                    value={quickPhone}
+                    onChange={(e) => setQuickPhone(e.target.value)}
+                    style={{ flex: 1, minWidth: "100px", padding: "7px 10px", borderRadius: "6px", border: "1px solid var(--border-color)", backgroundColor: "var(--bg-tertiary)", color: "var(--text-primary)", fontSize: "0.85rem" }}
+                  />
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={quickSaving}
+                    style={{ padding: "7px 12px", fontSize: "0.82rem" }}
+                    onClick={handleQuickAddCustomer}
+                  >
+                    {quickSaving ? "..." : "حفظ"}
+                  </button>
+                </div>
+              )}
+
+              {customers.length > 5 && (
+                <input
+                  type="text"
+                  placeholder="بحث سريع عن عميل بالاسم أو الهاتف..."
+                  value={customerSearch}
+                  onChange={(e) => setCustomerSearch(e.target.value)}
+                  style={{ width: "100%", padding: "6px 10px", marginBottom: "6px", borderRadius: "6px", border: "1px solid var(--border-color)", backgroundColor: "var(--bg-tertiary)", color: "var(--text-primary)", fontSize: "0.82rem" }}
+                />
+              )}
+
+              <select
+                value={selectedCustomerId}
+                onChange={(e) => {
+                  setSelectedCustomerId(e.target.value);
+                  setPaidTouched(false);
+                }}
+                style={{ width: "100%", padding: "8px 10px", borderRadius: "8px", border: "1px solid var(--border-color)", backgroundColor: "var(--bg-tertiary)", color: "var(--text-primary)", fontSize: "0.9rem" }}
+              >
+                <option value="">بدون عميل (بيع مباشر كامل)</option>
+                {filteredCustomers.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}{c.phone ? ` (${c.phone})` : ""}{c.balance > 0 ? ` — متبقي عليه ${c.balance.toFixed(2)} ج.م` : ""}
+                  </option>
+                ))}
+              </select>
+
+              {selectedCustomer && (
+                <div style={{ marginTop: "10px", display: "flex", flexDirection: "column", gap: "8px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.82rem", color: "var(--text-secondary)" }}>
+                    <span>الرصيد السابق على العميل:</span>
+                    <strong style={{ color: selectedCustomer.balance > 0 ? "var(--warning-color)" : "var(--success-color)" }}>
+                      {selectedCustomer.balance.toFixed(2)} ج.م
+                    </strong>
+                  </div>
+
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                    <label style={{ fontSize: "0.84rem", fontWeight: "bold", whiteSpace: "nowrap" }}>المدفوع من الفاتورة الآن:</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      max={effectiveTotal}
+                      value={paidOnOrder}
+                      onChange={(e) => {
+                        setPaidTouched(true);
+                        setPaidOnOrder(Math.max(0, parseFloat(e.target.value) || 0));
+                      }}
+                      style={{ flex: 1, minWidth: "90px", padding: "7px 10px", borderRadius: "6px", border: "1px solid var(--border-color)", backgroundColor: "var(--bg-tertiary)", color: "var(--text-primary)", fontWeight: "bold", fontSize: "0.95rem" }}
+                    />
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ padding: "6px 9px", fontSize: "0.78rem" }}
+                      onClick={() => { setPaidTouched(true); setPaidOnOrder(effectiveTotal); }}
+                    >
+                      كامل ({effectiveTotal.toFixed(0)})
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ padding: "6px 9px", fontSize: "0.78rem", borderColor: "var(--warning-color)", color: "var(--warning-color)" }}
+                      onClick={() => { setPaidTouched(true); setPaidOnOrder(0); }}
+                    >
+                      آجل (0)
+                    </button>
+                  </div>
+
+                  {remainingOnBill > 0.005 && (
+                    <div style={{ padding: "8px 10px", borderRadius: "6px", backgroundColor: "rgba(245, 158, 11, 0.12)", border: "1px dashed var(--warning-color)", display: "flex", justifyContent: "space-between", fontSize: "0.85rem", fontWeight: "bold", color: "var(--warning-color)" }}>
+                      <span>المتبقي من الفاتورة على الحساب:</span>
+                      <span>{remainingOnBill.toFixed(2)} ج.م (الإجمالي عليه: {(selectedCustomer.balance + remainingOnBill).toFixed(2)})</span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
             {/* Payment Method Selector */}
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginTop: "12px" }}>
               {METHODS.map((m) => (
@@ -172,19 +372,19 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               ))}
             </div>
 
-            {method === "cash" && (
+            {method === "cash" && actualPaid > 0 && (
               <>
                 <div className="amount-input-wrapper">
-                  <label htmlFor="cash-amount">المبلغ المستلم من العميل:</label>
+                  <label htmlFor="cash-amount">المبلغ المستلم من العميل (للمدفوع {actualPaid.toFixed(2)} ج.م):</label>
                   <input
                     id="cash-amount"
                     type="number"
                     step="0.01"
-                    min={effectiveTotal}
+                    min={actualPaid}
                     className="amount-input"
                     value={amountReceived || ""}
                     onChange={(e) => setAmountReceived(parseFloat(e.target.value) || 0)}
-                    autoFocus
+                    autoFocus={!selectedCustomer}
                   />
                 </div>
                 <div className="quick-cash-amounts">
@@ -194,18 +394,18 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                     </button>
                   ))}
                 </div>
-                {amountReceived > effectiveTotal && (
+                {amountReceived > actualPaid && (
                   <div className="change-due-box">
-                    المتبقي للعميل (الفكة): {(amountReceived - effectiveTotal).toFixed(2)} ج.م
+                    المتبقي للعميل (الفكة): {(amountReceived - actualPaid).toFixed(2)} ج.م
                   </div>
                 )}
               </>
             )}
 
-            {method !== "cash" && (
-              <div style={{ textAlign: "center", padding: "20px", color: "var(--success-color)", backgroundColor: "rgba(16, 185, 129, 0.05)", border: "1px dashed var(--success-color)", borderRadius: "var(--radius-md)", marginBottom: "20px" }}>
-                <p style={{ fontWeight: "bold" }}>
-                  {method === "visa" ? "الرجاء تمرير البطاقة على جهاز الدفع..." : "الرجاء إتمام التحويل الإلكتروني..."}
+            {method !== "cash" && actualPaid > 0 && (
+              <div style={{ textAlign: "center", padding: "14px", color: "var(--success-color)", backgroundColor: "rgba(16, 185, 129, 0.05)", border: "1px dashed var(--success-color)", borderRadius: "var(--radius-md)", marginBottom: "14px" }}>
+                <p style={{ fontWeight: "bold", margin: 0 }}>
+                  {method === "visa" ? `الرجاء تمرير البطاقة بمبلغ ${actualPaid.toFixed(2)} ج.م...` : `الرجاء إتمام التحويل الإلكتروني بمبلغ ${actualPaid.toFixed(2)} ج.م...`}
                 </p>
               </div>
             )}

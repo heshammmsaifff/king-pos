@@ -185,6 +185,8 @@ export const ReportsPanel: React.FC = () => {
   });
   const visibleQty = visibleProducts.reduce((s, p) => s + Number(p.qty || 0), 0);
   const visibleRevenue = visibleProducts.reduce((s, p) => s + Number(p.revenue || 0), 0);
+  const visibleCost = visibleProducts.reduce((s, p) => s + Number(p.cost || 0), 0);
+  const visibleProfit = visibleProducts.reduce((s, p) => s + Number(p.profit ?? (Number(p.revenue || 0) - Number(p.cost || 0))), 0);
 
   const stat = (label: string, value: string, color?: string) => (
     <div style={{ ...card, textAlign: "center" }}>
@@ -230,10 +232,13 @@ export const ReportsPanel: React.FC = () => {
           <>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "12px" }}>
               {stat("إجمالي المبيعات", `${money(summary.total)} ج.م`, "var(--success-color)")}
+              {stat("تكلفة الخامات", `${money(summary.total_cost || 0)} ج.م`, "#fb923c")}
+              {stat("صافي ربح المنتجات", `${money(summary.total_profit ?? (Number(summary.net_sales ?? summary.total) - Number(summary.total_cost || 0)))} ج.م`, (summary.total_profit ?? 0) >= 0 ? "var(--success-color)" : "var(--danger-color)")}
               {stat("عدد الفواتير", `${summary.order_count}`)}
               {stat("متوسط الفاتورة", `${money(summary.avg)} ج.م`)}
               {stat("نقدي (كاش)", `${money(summary.cash)} ج.م`)}
               {stat("إلكتروني (فيزا/محافظ)", `${money(summary.card)} ج.م`, "#38bdf8")}
+              {Number(summary.remaining || 0) > 0 && stat("الآجل المتبقي على العملاء", `${money(summary.remaining)} ج.م`, "var(--warning-color)")}
               {stat("إجمالي المصروفات", `${money(totalExpenses)} ج.م`, "var(--danger-color)")}
               {stat("الضريبة المحصّلة", `${money(summary.tax)} ج.م`, "#fb923c")}
             </div>
@@ -282,25 +287,33 @@ export const ReportsPanel: React.FC = () => {
                   style={{ flex: 1, minWidth: "160px", padding: "8px 12px", borderRadius: "6px", border: "1px solid var(--border-color)", backgroundColor: "var(--bg-tertiary)", color: "var(--text-primary)" }}
                 />
                 <span style={{ fontSize: "0.82rem", color: "var(--text-secondary)" }}>
-                  {visibleProducts.length} صنف • {visibleQty} قطعة •{" "}
-                  <strong style={{ color: "var(--success-color)" }}>{money(visibleRevenue)} ج.م</strong>
+                  {visibleProducts.length} صنف • {visibleQty} قطعة • البيع:{" "}
+                  <strong style={{ color: "var(--accent-color)" }}>{money(visibleRevenue)} ج.م</strong> • التكلفة:{" "}
+                  <strong style={{ color: "#fb923c" }}>{money(visibleCost)} ج.م</strong> • الربح:{" "}
+                  <strong style={{ color: visibleProfit >= 0 ? "var(--success-color)" : "var(--danger-color)" }}>{money(visibleProfit)} ج.م</strong>
                 </span>
               </div>
 
               <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}>
                 <thead><tr style={{ borderBottom: "2px solid var(--border-color)" }}>
-                  <th style={th}>الصنف</th><th style={th}>القسم</th><th style={th}>الكمية</th><th style={th}>المبيعات</th>
+                  <th style={th}>الصنف</th><th style={th}>القسم</th><th style={th}>الكمية</th><th style={th}>المبيعات</th><th style={th}>التكلفة</th><th style={th}>الربح</th>
                 </tr></thead>
                 <tbody>
-                  {visibleProducts.map((p: any, i: number) => (
-                    <tr key={i} style={{ borderBottom: "1px solid var(--border-color)" }}>
-                      <td style={{ ...td, fontWeight: "bold" }}>{p.name}</td>
-                      <td style={{ ...td, color: "var(--text-secondary)" }}>{p.category || "—"}</td>
-                      <td style={td}>{p.qty}</td>
-                      <td style={td}>{money(p.revenue)}</td>
-                    </tr>
-                  ))}
-                  {visibleProducts.length === 0 && <tr><td style={td} colSpan={4}>لا توجد أصناف مطابقة.</td></tr>}
+                  {visibleProducts.map((p: any, i: number) => {
+                    const cost = Number(p.cost || 0);
+                    const profit = Number(p.profit ?? (Number(p.revenue || 0) - cost));
+                    return (
+                      <tr key={i} style={{ borderBottom: "1px solid var(--border-color)" }}>
+                        <td style={{ ...td, fontWeight: "bold" }}>{p.name}</td>
+                        <td style={{ ...td, color: "var(--text-secondary)" }}>{p.category || "—"}</td>
+                        <td style={td}>{p.qty}</td>
+                        <td style={td}>{money(p.revenue)}</td>
+                        <td style={{ ...td, color: "#fb923c" }}>{money(cost)}</td>
+                        <td style={{ ...td, fontWeight: "bold", color: profit >= 0 ? "var(--success-color)" : "var(--danger-color)" }}>{money(profit)}</td>
+                      </tr>
+                    );
+                  })}
+                  {visibleProducts.length === 0 && <tr><td style={td} colSpan={6}>لا توجد أصناف مطابقة.</td></tr>}
                 </tbody>
               </table>
             </Section>

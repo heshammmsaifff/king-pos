@@ -6,6 +6,7 @@ import { WelcomeModal } from "./components/WelcomeModal";
 import { InvoiceHistoryModal } from "./components/InvoiceHistoryModal";
 import { ExpensesListModal } from "./components/ExpensesListModal";
 import { WasteModal } from "./components/WasteModal";
+import { CustomersModal } from "./components/CustomersModal";
 import { buildReceiptText, formatDateTime12 } from "./lib/receipt";
 import { smartPrint } from "./lib/receipt-printer";
 import { Header } from "./components/Header";
@@ -53,6 +54,8 @@ interface Shift {
   totalSalesCard: number;
   captainTakeaway?: number;
   captainTakeawayCard?: number;
+  customerCollectionsCash?: number;
+  customerCollectionsCard?: number;
   salesCount: number;
   actualCash?: number;
   difference?: number;
@@ -290,7 +293,9 @@ function CloseShiftModal({
   const [actualCashInput, setActualCashInput] = useState<string>("");
   const totalExp = shift.totalExpenses || 0;
   const cashCombined = shift.totalSalesCash + (shift.captainTakeaway || 0);
-  const expectedCash = shift.openingCash + cashCombined - totalExp;
+  const custCash = shift.customerCollectionsCash || 0;
+  const custCard = shift.customerCollectionsCard || 0;
+  const expectedCash = shift.openingCash + cashCombined + custCash - totalExp;
   const totalSales = cashCombined + shift.totalSalesCard;
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -337,6 +342,18 @@ function CloseShiftModal({
                 <span>مبيعات بطاقة (فيزا / إلكتروني):</span>
                 <span>+{shift.totalSalesCard.toFixed(2)} ج.م</span>
               </div>
+              {custCash > 0 && (
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "var(--success-color)" }}>
+                  <span>تحصيلات عملاء (كاش):</span>
+                  <span>+{custCash.toFixed(2)} ج.م</span>
+                </div>
+              )}
+              {custCard > 0 && (
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "#38bdf8" }}>
+                  <span>تحصيلات عملاء (إلكتروني):</span>
+                  <span>+{custCard.toFixed(2)} ج.م</span>
+                </div>
+              )}
               <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", fontWeight: "bold" }}>
                 <span>إجمالي المبيعات:</span>
                 <span>{totalSales.toFixed(2)} ج.م</span>
@@ -389,7 +406,9 @@ function ShiftStatusModal({
 }) {
   const totalExp = shift.totalExpenses || 0;
   const cashCombined = shift.totalSalesCash + (shift.captainTakeaway || 0);
-  const expectedCash = shift.openingCash + cashCombined - totalExp;
+  const custCash = shift.customerCollectionsCash || 0;
+  const custCard = shift.customerCollectionsCard || 0;
+  const expectedCash = shift.openingCash + cashCombined + custCash - totalExp;
   const totalSales = cashCombined + shift.totalSalesCard;
 
   return (
@@ -430,6 +449,18 @@ function ShiftStatusModal({
               <span>مبيعات بطاقة (فيزا / إلكتروني):</span>
               <span>+{shift.totalSalesCard.toFixed(2)} ج.م</span>
             </div>
+            {custCash > 0 && (
+              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "var(--success-color)" }}>
+                <span>تحصيلات عملاء (كاش):</span>
+                <span>+{custCash.toFixed(2)} ج.م</span>
+              </div>
+            )}
+            {custCard > 0 && (
+              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "#38bdf8" }}>
+                <span>تحصيلات عملاء (إلكتروني):</span>
+                <span>+{custCard.toFixed(2)} ج.م</span>
+              </div>
+            )}
             <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", fontWeight: "bold" }}>
               <span>إجمالي المبيعات:</span>
               <span>{totalSales.toFixed(2)} ج.م</span>
@@ -449,120 +480,6 @@ function ShiftStatusModal({
             إغلاق النافذة
           </button>
         </div>
-      </div>
-    </div>
-  );
-}
-
-function CancelOrderModal({
-  onClose,
-  onConfirm,
-  itemsCount,
-}: {
-  onClose: () => void;
-  onConfirm: (reason: string) => void;
-  itemsCount: number;
-}) {
-  const [reason, setReason] = useState("");
-  const presets = [
-    "طلب العميل الإلغاء",
-    "تسجيل بالخطأ",
-    "تعديل الطلب",
-    "مغادرة العميل",
-  ];
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = reason.trim();
-    if (!trimmed) {
-      toast.error("يرجى كتابة سبب الإلغاء للمتابعة.");
-      return;
-    }
-    onConfirm(trimmed);
-  };
-
-  return (
-    <div className="modal-overlay" style={{ zIndex: 1000 }} onClick={onClose}>
-      <div className="modal-content" style={{ maxWidth: "440px" }} onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header" style={{ backgroundColor: "var(--bg-tertiary)" }}>
-          <h3 className="modal-title" style={{ color: "var(--danger-color)", display: "flex", alignItems: "center", gap: "8px" }}>
-            <span>⚠️</span>
-            <span>إلغاء الطلب</span>
-          </h3>
-          <button className="modal-close" onClick={onClose}>×</button>
-        </div>
-        <form onSubmit={handleSubmit}>
-          <div className="modal-body" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-            <div style={{ backgroundColor: "rgba(239, 68, 68, 0.1)", border: "1px solid rgba(239, 68, 68, 0.25)", borderRadius: "8px", padding: "10px 12px", fontSize: "0.85rem", color: "#fca5a5" }}>
-              سيتم تفريغ الفاتورة ({itemsCount} صنف) وتسجيل العملية في سجل الإلغاءات.
-            </div>
-
-            <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-              <label style={{ fontSize: "0.88rem", fontWeight: "bold" }}>
-                سبب الإلغاء <span style={{ color: "var(--danger-color)" }}>*</span>:
-              </label>
-              <textarea
-                rows={3}
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                placeholder="اكتب سبب الإلغاء بالتفصيل..."
-                autoFocus
-                required
-                style={{
-                  width: "100%",
-                  padding: "10px",
-                  borderRadius: "8px",
-                  border: "1px solid var(--border-color)",
-                  backgroundColor: "var(--bg-tertiary)",
-                  color: "var(--text-primary)",
-                  fontSize: "0.95rem",
-                  resize: "none"
-                }}
-              />
-            </div>
-
-            <div>
-              <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)", display: "block", marginBottom: "6px" }}>
-                أسباب سريعة:
-              </span>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                {presets.map((p) => (
-                  <button
-                    key={p}
-                    type="button"
-                    onClick={() => setReason(p)}
-                    style={{
-                      padding: "4px 10px",
-                      borderRadius: "6px",
-                      border: "1px solid var(--border-color)",
-                      backgroundColor: reason === p ? "var(--accent-color)" : "var(--bg-tertiary)",
-                      color: reason === p ? "white" : "var(--text-primary)",
-                      fontSize: "0.78rem",
-                      cursor: "pointer",
-                      transition: "all 0.15s"
-                    }}
-                  >
-                    {p}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div className="modal-footer">
-            <button type="button" className="btn-secondary" onClick={onClose}>
-              تراجع
-            </button>
-            <button
-              type="submit"
-              className="btn-primary"
-              style={{ backgroundColor: "var(--danger-color)" }}
-              disabled={!reason.trim()}
-            >
-              تأكيد إلغاء الطلب
-            </button>
-          </div>
-        </form>
       </div>
     </div>
   );
@@ -657,7 +574,6 @@ function App() {
   // Modal states
   const [showPaymentModal, setShowPaymentModal] = useState<boolean>(false);
   const [showInventoryModal, setShowInventoryModal] = useState<boolean>(false);
-  const [showCancelOrderModal, setShowCancelOrderModal] = useState<boolean>(false);
 
   // Dynamic system configurations state
   const [taxEnabled, setTaxEnabled] = useState<boolean>(true);
@@ -684,6 +600,8 @@ function App() {
   const [showInvoiceHistoryModal, setShowInvoiceHistoryModal] = useState<boolean>(false);
   const [showExpensesListModal, setShowExpensesListModal] = useState<boolean>(false);
   const [showWasteModal, setShowWasteModal] = useState<boolean>(false);
+  const [showCustomersModal, setShowCustomersModal] = useState<boolean>(false);
+  const [customers, setCustomers] = useState<api.Customer[]>([]);
   // Known shifts (id → seq) for the invoice-history shift filter.
   const [shiftsForFilter, setShiftsForFilter] = useState<{ id: string; seq: number }[]>([]);
   // Full shift payloads (current + history) for the shift-report picker.
@@ -700,6 +618,9 @@ function App() {
     amountReceived: number;
     change: number;
     orderNumber: number;
+    customerName?: string;
+    paidAmount?: number;
+    remainingAmount?: number;
   } | null>(null);
 
   // Filter products based on selected category and search term
@@ -727,6 +648,7 @@ function App() {
       setPrinterName(settings.printerName);
 
       setCashiers(await api.getCashiers());
+      setCustomers(await api.listCustomers());
     } catch (e) {
       console.error("Error loading data from SQLite backend:", e);
       toast.error("تعذّر تحميل البيانات من قاعدة البيانات المحلية.");
@@ -738,6 +660,14 @@ function App() {
       setInventory(await api.getRawMaterials());
     } catch (e) {
       console.error("Error refreshing inventory:", e);
+    }
+  };
+
+  const refreshCustomers = async () => {
+    try {
+      setCustomers(await api.listCustomers());
+    } catch (e) {
+      console.error("Error refreshing customers:", e);
     }
   };
 
@@ -1000,7 +930,9 @@ function App() {
 
     const totalExp = currentShift.totalExpenses || 0;
     const cashCombined = currentShift.totalSalesCash + (currentShift.captainTakeaway || 0);
-    const expectedCash = currentShift.openingCash + cashCombined - totalExp;
+    const custCash = currentShift.customerCollectionsCash || 0;
+    const custCard = currentShift.customerCollectionsCard || 0;
+    const expectedCash = currentShift.openingCash + cashCombined + custCash - totalExp;
     const difference = actualCash - expectedCash;
 
     const closedShift: Shift = {
@@ -1035,7 +967,7 @@ function App() {
 مبلغ فتح الدرج  : ${closedShift.openingCash.toFixed(2)} ج.م
 مبيعات كاش      : ${cashCombined.toFixed(2)} ج.م
 مبيعات إلكتروني : ${closedShift.totalSalesCard.toFixed(2)} ج.م
-مجموع المبيعات  : ${salesTotal.toFixed(2)} ج.م
+${custCash > 0 ? `تحصيل عملاء كاش : ${custCash.toFixed(2)} ج.م\n` : ""}${custCard > 0 ? `تحصيل إلكتروني  : ${custCard.toFixed(2)} ج.م\n` : ""}مجموع المبيعات  : ${salesTotal.toFixed(2)} ج.م
 عدد الفواتير    : ${closedShift.salesCount}
 إجمالي المصروفات: ${totalExp.toFixed(2)} - ج.م
 ------------------------------------------
@@ -1078,20 +1010,6 @@ function App() {
     setShowCloseShiftModal(false);
 
     toast.success("تم إغلاق الوردية بنجاح وطباعة التقرير المالي.");
-  };
-
-  // Append to the void/deletion audit trail. Stored in SQLite (not localStorage)
-  // so the log belongs to the database file: a fresh database starts empty.
-  const logDeletion = (tableName: string, actionType: string, productName: string, details: string) => {
-    api
-      .addDeletionLog(
-        currentCashier?.name || "غير معروف",
-        tableName,
-        actionType,
-        productName,
-        details
-      )
-      .catch((e) => console.error("Error writing deletion log:", e));
   };
 
   // Restock an ingredient (persisted in SQLite)
@@ -1225,7 +1143,13 @@ function App() {
 
   // Persist a completed sale to SQLite. The Rust backend records the order and
   // decrements raw-material stock via the BOM, returning any low-stock warnings.
-  const recordSaleOrder = async (items: CartItem[], method: api.PaymentMethod, discountPercent: number = 0) => {
+  const recordSaleOrder = async (
+    items: CartItem[],
+    method: api.PaymentMethod,
+    discountPercent: number = 0,
+    customerId?: string | null,
+    paidAmount?: number | null
+  ): Promise<api.OrderResult | null> => {
     try {
       const result = await api.createOrder({
         order_type: "takeaway",
@@ -1242,8 +1166,13 @@ function App() {
         room_charge: 0,
         discount_percent: discountPercent,
         shift_id: currentShift?.id ?? null,
+        customer_id: customerId ?? null,
+        paid_amount: paidAmount ?? null,
       });
       await refreshInventory();
+      if (customerId) {
+        await refreshCustomers();
+      }
       if (result.low_stock.length > 0) {
         setTimeout(() => {
           toast.error(
@@ -1252,9 +1181,11 @@ function App() {
           );
         }, 800);
       }
+      return result;
     } catch (e) {
       console.error("Error recording sale order:", e);
       toast.error("تعذّر تسجيل الطلب في قاعدة البيانات المحلية.");
+      return null;
     }
   };
 
@@ -1273,19 +1204,6 @@ function App() {
     }
 
     setCartItems(updated);
-  };
-
-  const executeClearCart = (cancelReason?: string) => {
-    toast.success("تم تفريغ الفاتورة بنجاح.");
-
-    logDeletion(
-      "بيع مباشر",
-      "إلغاء أوردر",
-      "كامل الطلب",
-      `سبب الإلغاء: ${cancelReason || "غير محدد"} — عدد الأصناف: ${cartItems.length}`
-    );
-
-    setCartItems([]);
   };
 
   // Update item quantity
@@ -1307,15 +1225,12 @@ function App() {
     setCartItems(cartItems.filter((item) => item.product.id !== productId));
   };
 
-  // Clear / Cancel current order (Prompts for mandatory cancellation reason)
+  // Clear current cart directly
   const handleClearCart = () => {
     if (cartItems.length === 0) return;
-    setShowCancelOrderModal(true);
-  };
-
-  const handleConfirmCancelOrder = (reason: string) => {
-    setShowCancelOrderModal(false);
-    executeClearCart(reason);
+    setCartItems([]);
+    setOrderNote("");
+    toast.success("تم تفريغ السلة.");
   };
 
   // Execute the authorized pending action after PIN validation
@@ -1340,12 +1255,14 @@ function App() {
   };
 
   // Complete checkout payment
-  const handlePaymentComplete = (
+  const handlePaymentComplete = async (
     method: api.PaymentMethod,
     amountReceived: number,
     change: number,
     printReceipt: boolean = true,
-    discountPercent: number = 0
+    discountPercent: number = 0,
+    customerId?: string | null,
+    paidAmount?: number
   ) => {
     const subtotal = cartItems.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
     // Discount % off subtotal; tax applies to the discounted amount (matches
@@ -1355,10 +1272,15 @@ function App() {
     const tax = taxEnabled ? (taxable * (taxRate / 100)) : 0;
     const total = taxable + tax;
 
-    // Record the paid order in SQLite and deduct raw-material stock (via BOM).
-    recordSaleOrder(cartItems, method, discountPercent);
+    // Record the paid/partial order in SQLite and deduct raw-material stock (via BOM).
+    const orderResult = await recordSaleOrder(cartItems, method, discountPercent, customerId, paidAmount);
 
-    // Update current shift sales statistics
+    const actualPaid = orderResult ? orderResult.paid_amount : (customerId ? Math.min(total, Math.max(0, paidAmount ?? total)) : total);
+    const remainingAmt = orderResult ? orderResult.remaining_amount : Math.max(0, total - actualPaid);
+    const orderNumber = orderResult ? orderResult.order_number : Math.floor(Math.random() * 900) + 100;
+    const customerName = customerId ? customers.find((c) => c.id === customerId)?.name : undefined;
+
+    // Update current shift sales statistics (credit actual money collected into drawer/electronic totals)
     if (currentShift) {
       const currentSoldItems = currentShift.soldItems || [];
       const newSoldItems: ShiftProductItem[] = cartItems.map((item) => ({
@@ -1370,16 +1292,14 @@ function App() {
 
       const updatedShift: Shift = {
         ...currentShift,
-        totalSalesCash: currentShift.totalSalesCash + (method === "cash" ? total : 0),
-        totalSalesCard: currentShift.totalSalesCard + (method !== "cash" ? total : 0),
+        totalSalesCash: currentShift.totalSalesCash + (method === "cash" ? actualPaid : 0),
+        totalSalesCard: currentShift.totalSalesCard + (method !== "cash" ? actualPaid : 0),
         salesCount: currentShift.salesCount + 1,
         soldItems: [...currentSoldItems, ...newSoldItems],
       };
       setCurrentShift(updatedShift);
       api.saveShift(updatedShift).catch((e) => console.error("Error saving shift after sale:", e));
     }
-
-    const orderNumber = Math.floor(Math.random() * 900) + 100;
 
     // Real Customer Invoice Print — only when the cashier chose to print a receipt.
     if (printReceipt && printerName.trim()) {
@@ -1401,6 +1321,9 @@ function App() {
         taxRate,
         tax,
         total,
+        customerName,
+        paidAmount: actualPaid,
+        remainingAmount: remainingAmt,
         note: orderNote,
       });
 
@@ -1413,7 +1336,10 @@ function App() {
       method,
       amountReceived,
       change,
-      orderNumber
+      orderNumber,
+      customerName,
+      paidAmount: actualPaid,
+      remainingAmount: remainingAmt,
     });
 
     setShowPaymentModal(false);
@@ -1544,6 +1470,14 @@ function App() {
           restaurantName={restaurantName}
           printerName={printerName}
           cashiers={cashiers}
+          cashierName={currentCashier.name}
+          activeShiftId={currentShift?.id ?? null}
+          onCustomersChanged={(updatedShift) => {
+            refreshCustomers();
+            if (updatedShift && currentShift && updatedShift.id === currentShift.id) {
+              setCurrentShift(updatedShift);
+            }
+          }}
 
           onClose={() => setCurrentView("pos")}
           onAddCategory={handleAddCategory}
@@ -1605,6 +1539,7 @@ function App() {
           }
         }}
         onShowWaste={() => setShowWasteModal(true)}
+        onShowCustomers={() => setShowCustomersModal(true)}
       />
 
       {/* 2. Main Workspace Layout */}
@@ -1649,6 +1584,8 @@ function App() {
           taxEnabled={taxEnabled}
           taxRate={taxRate}
           items={cartItems.map((it) => ({ price: it.product.price, minPrice: it.product.minPrice || 0, quantity: it.quantity }))}
+          customers={customers}
+          onCustomerAdded={refreshCustomers}
           onClose={() => setShowPaymentModal(false)}
           onPrintCopyWithOverrides={(disc) => {
             handlePrintCopy(disc);
@@ -1692,15 +1629,6 @@ function App() {
           shift={currentShift}
           onClose={() => setShowCloseShiftModal(false)}
           onConfirm={handleConfirmCloseShift}
-        />
-      )}
-
-      {/* Cancel Order Modal (Required Reason) */}
-      {showCancelOrderModal && (
-        <CancelOrderModal
-          itemsCount={cartItems.length}
-          onClose={() => setShowCancelOrderModal(false)}
-          onConfirm={handleConfirmCancelOrder}
         />
       )}
 
@@ -1757,6 +1685,21 @@ function App() {
           cashierName={currentCashier?.name || ""}
           onClose={() => setShowWasteModal(false)}
           onRecorded={() => refreshInventory()}
+        />
+      )}
+
+      {/* Customers & Credit Accounts Modal */}
+      {showCustomersModal && (
+        <CustomersModal
+          cashierName={currentCashier?.name || ""}
+          activeShiftId={currentShift?.id ?? null}
+          onCustomersChanged={(updatedShift) => {
+            refreshCustomers();
+            if (updatedShift && currentShift && updatedShift.id === currentShift.id) {
+              setCurrentShift(updatedShift);
+            }
+          }}
+          onClose={() => setShowCustomersModal(false)}
         />
       )}
 
@@ -1826,6 +1769,12 @@ function App() {
                   <span>طريقة الدفع:</span>
                   <span>{api.paymentMethodLabel(successReceipt.method)}</span>
                 </div>
+                {successReceipt.customerName && (
+                  <div style={{ display: "flex", justifyContent: "space-between", marginTop: "5px" }}>
+                    <span>العميل:</span>
+                    <strong>{successReceipt.customerName}</strong>
+                  </div>
+                )}
               </div>
 
               <div style={{ fontSize: "0.9rem", margin: "15px 0" }}>
@@ -1833,7 +1782,19 @@ function App() {
                   <span>الإجمالي{taxEnabled ? ` (شامل الضريبة ${taxRate}%)` : ""}:</span>
                   <span>{successReceipt.total.toFixed(2)} ج.م</span>
                 </div>
-                {successReceipt.method === "cash" && (
+                {(successReceipt.remainingAmount ?? 0) > 0.005 && (
+                  <>
+                    <div style={{ display: "flex", justifyContent: "space-between", marginTop: "5px", color: "green" }}>
+                      <span>المدفوع الآن:</span>
+                      <span>{(successReceipt.paidAmount ?? 0).toFixed(2)} ج.م</span>
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "space-between", marginTop: "5px", fontWeight: "bold", color: "#b45309" }}>
+                      <span>المتبقي على الحساب:</span>
+                      <span>{(successReceipt.remainingAmount ?? 0).toFixed(2)} ج.م</span>
+                    </div>
+                  </>
+                )}
+                {successReceipt.method === "cash" && (successReceipt.paidAmount ?? successReceipt.total) > 0 && (
                   <>
                     <div style={{ display: "flex", justifyContent: "space-between", marginTop: "5px", color: "#555" }}>
                       <span>المبلغ المستلم:</span>

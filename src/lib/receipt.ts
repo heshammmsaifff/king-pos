@@ -44,6 +44,12 @@ export interface ReceiptData {
   copyNote?: string;
   /** A general order note. */
   note?: string;
+  /** Optional customer name for credit/account orders. */
+  customerName?: string;
+  /** Amount paid at checkout (or total if full payment). */
+  paidAmount?: number;
+  /** Remaining balance owed on this order. */
+  remainingAmount?: number;
 }
 
 const m = (n: number) => n.toFixed(2);
@@ -73,6 +79,7 @@ export function buildReceiptText(d: ReceiptData): string {
   L.push(`#!b Order #${d.orderNumber}\t${pay}`);
   L.push(`Date\t${d.dateStr}`);
   if (d.cashier) L.push(`Cashier\t${d.cashier}`);
+  if (d.customerName) L.push(`Customer\t${d.customerName}`);
   if (d.note && d.note.trim()) L.push(`Note\t${d.note.trim()}`);
   L.push("[hr]");
 
@@ -98,6 +105,10 @@ export function buildReceiptText(d: ReceiptData): string {
     L.push(`Tax (${d.taxRate}%)\t${m(d.tax ?? 0)}`);
   }
   L.push(`#!bs TOTAL\t${m(d.total)} EGP`);
+  if (d.paidAmount !== undefined && (d.remainingAmount ?? 0) > 0.005) {
+    L.push(`Paid\t${m(d.paidAmount)} EGP`);
+    L.push(`#!b Remaining\t${m(d.remainingAmount ?? 0)} EGP`);
+  }
   L.push("[hr]");
   L.push("#!c شكراً لتعاملكم معنا");
 

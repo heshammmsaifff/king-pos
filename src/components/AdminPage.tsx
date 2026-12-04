@@ -3,6 +3,8 @@ import { Product, Category, RecipeItem } from "../data/products";
 import { Ingredient, UnitType, formatStock, costUnit, formatPackages } from "../data/inventory";
 import * as api from "../lib/api";
 import { ReportsPanel } from "./ReportsPanel";
+import { SuppliersManager } from "./SuppliersManager";
+import { CustomersPanel } from "./CustomersPanel";
 import toast from "react-hot-toast";
 import Swal from "sweetalert2";
 import { smartPrint } from "../lib/receipt-printer";
@@ -21,6 +23,9 @@ interface AdminPageProps {
   restaurantName: string;
   printerName: string;
   cashiers: Array<{ username: string, name: string, password: string }>;
+  cashierName?: string;
+  activeShiftId?: string | null;
+  onCustomersChanged?: (updatedShift?: any) => void;
   onClose: () => void;
   onAddCategory: (category: Category) => void;
   onDeleteCategory: (categoryId: string) => void;
@@ -50,6 +55,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   restaurantName,
   printerName,
   cashiers,
+  cashierName,
+  activeShiftId,
+  onCustomersChanged,
   onClose,
   onAddCategory,
   onDeleteCategory,
@@ -67,7 +75,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onUpdateCashier,
   onDeleteCashier,
 }) => {
-  const [activeTab, setActiveTab] = useState<"products" | "categories" | "ingredients" | "cashiers" | "logs" | "shifts" | "reports" | "settings" | "financials">("products");
+  const [activeTab, setActiveTab] = useState<"products" | "categories" | "ingredients" | "suppliers" | "customers" | "cashiers" | "shifts" | "reports" | "settings" | "financials">("products");
 
   // Category Form State
   const [catName, setCatName] = useState<string>("");
@@ -120,19 +128,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [adminRestaurantName, setAdminRestaurantName] = useState<string>(restaurantName);
   const [adminPrinterName, setAdminPrinterName] = useState<string>(printerName);
 
-  // Deletion logs local read state
-  const [deletionLogs, setDeletionLogs] = useState<any[]>([]);
-
   // Shift history local read state
   const [shiftHistoryLogs, setShiftHistoryLogs] = useState<any[]>([]);
 
   useEffect(() => {
-    if (activeTab === "logs") {
-      // The audit trail lives in the database (a fresh database starts empty).
-      api.getDeletionLogs()
-        .then((logs) => setDeletionLogs(logs))
-        .catch((e) => console.error("Error loading deletion logs:", e));
-    } else if (activeTab === "shifts" || activeTab === "financials") {
+    if (activeTab === "shifts" || activeTab === "financials") {
       // Closed shifts now come from SQLite.
       api.getShiftHistory()
         .then((history) => setShiftHistoryLogs(history))
@@ -732,7 +732,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     }
     const totalExp = sh.totalExpenses || 0;
     const cashCombined = (sh.totalSalesCash || 0) + (sh.captainTakeaway || 0);
-    const expected = (sh.openingCash || 0) + cashCombined - totalExp;
+    const custCash = sh.customerCollectionsCash || 0;
+    const custCard = sh.customerCollectionsCard || 0;
+    const expected = (sh.openingCash || 0) + cashCombined + custCash - totalExp;
     const salesTotal = cashCombined + (sh.totalSalesCard || 0);
     const diff = sh.difference !== undefined ? sh.difference : (sh.actualCash || 0) - expected;
     const diffText = diff === 0 ? "متطابق" : diff < 0 ? `عجز (${diff.toFixed(2)} ج.م)` : `زيادة (+${diff.toFixed(2)} ج.م)`;
@@ -750,7 +752,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 مبلغ فتح الدرج  : ${(sh.openingCash || 0).toFixed(2)} ج.م
 مبيعات كاش      : ${cashCombined.toFixed(2)} ج.م
 مبيعات إلكتروني : ${(sh.totalSalesCard || 0).toFixed(2)} ج.م
-مجموع المبيعات  : ${salesTotal.toFixed(2)} ج.م
+${custCash > 0 ? `تحصيل عملاء كاش : ${custCash.toFixed(2)} ج.م\n` : ""}${custCard > 0 ? `تحصيل إلكتروني  : ${custCard.toFixed(2)} ج.م\n` : ""}مجموع المبيعات  : ${salesTotal.toFixed(2)} ج.م
 عدد الفواتير    : ${sh.salesCount || 0}
 إجمالي المصروفات: ${totalExp.toFixed(2)} ج.م
 ------------------------------------------
@@ -826,8 +828,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             { id: "products", label: "إدارة المنتجات" },
             { id: "categories", label: "إدارة الأقسام" },
             { id: "ingredients", label: "إدارة خامات المخزن" },
+            { id: "suppliers", label: "التجار والموردين" },
+            { id: "customers", label: "العملاء والحسابات" },
             { id: "cashiers", label: "إدارة الكاشيرية" },
-            { id: "logs", label: "سجل الإلغاءات" },
             { id: "shifts", label: "سجل الورديات" },
             { id: "reports", label: "التقارير الشاملة" },
             { id: "financials", label: "التقارير المالية" },
@@ -861,7 +864,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           overflowY: "auto",
           padding: "30px",
           display: "grid",
-          gridTemplateColumns: activeTab === "logs" || activeTab === "settings" || activeTab === "shifts" || activeTab === "financials" || activeTab === "reports" ? "1fr" : "1fr 1fr",
+          gridTemplateColumns: activeTab === "settings" || activeTab === "shifts" || activeTab === "financials" || activeTab === "reports" || activeTab === "suppliers" || activeTab === "customers" ? "1fr" : "1fr 1fr",
           gap: "30px"
         }}>
           
@@ -985,6 +988,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       {prodRecipe.map((recipeItem) => {
                         const ing = ingredients.find((i) => i.id === recipeItem.ingredientId);
                         if (!ing) return null;
+                        const lineCost = (ing.costPerUnit || 0) * recipeItem.quantity;
                         return (
                           <div
                             key={recipeItem.ingredientId}
@@ -999,7 +1003,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               fontSize: "0.85rem"
                             }}
                           >
-                            <span>{ing.name}:</span>
+                            <span>
+                              {ing.name}:
+                              {lineCost > 0 && (
+                                <span style={{ fontSize: "0.75rem", color: "#fb923c", marginRight: "6px" }}>
+                                  ({lineCost.toFixed(2)} ج.م)
+                                </span>
+                              )}
+                            </span>
                             <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
                               <input
                                 type="number"
@@ -1044,6 +1055,32 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         );
                       })}
                     </div>
+                    {(() => {
+                      const bomCost = prodRecipe.reduce((s, r) => {
+                        const ing = ingredients.find((i) => i.id === r.ingredientId);
+                        return s + (ing ? (ing.costPerUnit || 0) * r.quantity : 0);
+                      }, 0);
+                      const sellPrice = parseFloat(prodPrice) || 0;
+                      const estProfit = sellPrice - bomCost;
+                      if (prodRecipe.length === 0 && sellPrice <= 0) return null;
+                      return (
+                        <div style={{
+                          marginTop: "10px",
+                          padding: "8px 10px",
+                          borderRadius: "6px",
+                          backgroundColor: "var(--bg-primary)",
+                          border: "1px solid var(--border-color)",
+                          display: "flex",
+                          justifyContent: "space-between",
+                          fontSize: "0.82rem",
+                        }}>
+                          <span>التكلفة المقدرة: <strong style={{ color: "#fb923c" }}>{bomCost.toFixed(2)} ج.م</strong></span>
+                          {sellPrice > 0 && (
+                            <span>الربح المتوقع: <strong style={{ color: estProfit >= 0 ? "var(--success-color)" : "var(--danger-color)" }}>{estProfit.toFixed(2)} ج.م</strong></span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div style={{ display: "flex", gap: "8px", marginTop: "10px" }}>
@@ -1065,6 +1102,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <div style={{ display: "flex", flexDirection: "column", gap: "8px", overflowY: "auto", maxHeight: "65vh" }}>
                   {products.map((prod) => {
                     const cName = categories.find(c => c.id === prod.category)?.name || "بدون تصنيف";
+                    const unitCost = (prod.recipe || []).reduce((s, r) => {
+                      const ing = ingredients.find(i => i.id === r.ingredientId);
+                      return s + (ing ? (ing.costPerUnit || 0) * r.quantity : 0);
+                    }, 0);
+                    const estProfit = prod.price - unitCost;
                     return (
                       <div
                         key={prod.id}
@@ -1083,6 +1125,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           <span style={{ fontSize: "0.75rem", color: "var(--text-secondary)" }}>
                             القسم: {cName} | السعر: {prod.price.toFixed(2)} ج.م
                             {prod.minPrice ? ` | أقل سعر: ${prod.minPrice.toFixed(2)} ج.م` : ""}
+                            {(prod.recipe?.length ?? 0) > 0 && (
+                              <>
+                                {" | "}
+                                <span style={{ color: "#fb923c" }}>التكلفة: {unitCost.toFixed(2)}</span>
+                                {" | "}
+                                <span style={{ color: estProfit >= 0 ? "var(--success-color)" : "var(--danger-color)", fontWeight: "bold" }}>
+                                  الربح: {estProfit.toFixed(2)}
+                                </span>
+                              </>
+                            )}
                           </span>
                         </div>
 
@@ -1813,65 +1865,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             </>
           )}
 
-          {/* TAB: AUDIT LOGS */}
-          {activeTab === "logs" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "20px", backgroundColor: "var(--bg-secondary)", padding: "20px", borderRadius: "var(--radius-lg)", border: "1px solid var(--border-color)", width: "100%", boxSizing: "border-box" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid var(--border-color)", paddingBottom: "15px" }}>
-                <h3 style={{ fontWeight: "bold", margin: 0 }}>سجل عمليات الحذف والإلغاء من الفواتير</h3>
-                {/* Append-only by design: the audit trail cannot be cleared. */}
-                <span style={{ fontSize: "0.78rem", color: "var(--text-secondary)" }}>
-                  سجل دائم لا يمكن حذفه
-                </span>
-              </div>
-
-              <div style={{ overflowX: "auto" }}>
-                {deletionLogs.length === 0 ? (
-                  <div style={{ padding: "40px 0", textAlign: "center", color: "var(--text-secondary)" }}>
-                    لا توجد عمليات حذف مسجلة حالياً في النظام.
-                  </div>
-                ) : (
-                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem", textAlign: "right" }}>
-                    <thead>
-                      <tr style={{ borderBottom: "2px solid var(--border-color)", color: "var(--text-secondary)" }}>
-                        <th style={{ padding: "12px 10px" }}>التوقيت</th>
-                        <th style={{ padding: "12px 10px" }}>الكاشير</th>
-                        <th style={{ padding: "12px 10px" }}>الطلب</th>
-                        <th style={{ padding: "12px 10px" }}>نوع العملية</th>
-                        <th style={{ padding: "12px 10px" }}>الصنف</th>
-                        <th style={{ padding: "12px 10px" }}>التفاصيل</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {deletionLogs.map((log) => (
-                        <tr key={log.id} style={{ borderBottom: "1px solid var(--border-color)", transition: "background-color 0.2s" }} onMouseEnter={(e) => e.currentTarget.style.backgroundColor = "var(--bg-tertiary)"} onMouseLeave={(e) => e.currentTarget.style.backgroundColor = "transparent"}>
-                          <td style={{ padding: "12px 10px", whiteSpace: "nowrap", direction: "ltr", textAlign: "right" }}>
-                            {new Date(log.created_at).toLocaleString("ar-EG")}
-                          </td>
-                          <td style={{ padding: "12px 10px", fontWeight: "bold" }}>{log.cashier_name}</td>
-                          <td style={{ padding: "12px 10px" }}>{log.space_name}</td>
-                          <td style={{ padding: "12px 10px" }}>
-                            <span style={{
-                              padding: "2px 8px",
-                              borderRadius: "4px",
-                              fontSize: "0.8rem",
-                              fontWeight: "bold",
-                              backgroundColor: log.action_type === "تقليل كمية" ? "rgba(245, 158, 11, 0.12)" : "rgba(239, 68, 68, 0.12)",
-                              color: log.action_type === "تقليل كمية" ? "#f59e0b" : "var(--danger-color)"
-                            }}>
-                              {log.action_type}
-                            </span>
-                          </td>
-                          <td style={{ padding: "12px 10px", fontWeight: "bold" }}>{log.product_name}</td>
-                          <td style={{ padding: "12px 10px", color: "var(--text-secondary)" }}>{log.details}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-            </div>
-          )}
-
           {/* TAB: SHIFTS */}
           {activeTab === "shifts" && (
             <div style={{ display: "flex", flexDirection: "column", gap: "20px", backgroundColor: "var(--bg-secondary)", padding: "20px", borderRadius: "var(--radius-lg)", border: "1px solid var(--border-color)", width: "100%", boxSizing: "border-box" }}>
@@ -2097,6 +2090,20 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 </div>
               </div>
             </div>
+          )}
+
+          {/* TAB: SUPPLIERS */}
+          {activeTab === "suppliers" && (
+            <SuppliersManager cashierName={cashierName || "مدير النظام"} />
+          )}
+
+          {/* TAB: CUSTOMERS */}
+          {activeTab === "customers" && (
+            <CustomersPanel
+              cashierName={cashierName || "مدير النظام"}
+              activeShiftId={activeShiftId}
+              onCustomersChanged={onCustomersChanged}
+            />
           )}
 
           {/* TAB: COMPREHENSIVE REPORTS */}

@@ -86,32 +86,47 @@ export const ShiftReportModal: React.FC<Props> = ({ shift, shifts = [], restaura
 
   // Aggregates.
   const agg = useMemo(() => {
-    let total = 0, tax = 0, cash = 0, electronic = 0;
+    let total = 0, tax = 0, cash = 0, electronic = 0, totalCost = 0, remaining = 0;
     const byMethod: Record<string, number> = {};
-    const byProduct = new Map<string, { name: string; qty: number; revenue: number }>();
+    const byProduct = new Map<string, { name: string; qty: number; revenue: number; cost: number; profit: number }>();
     filtered.forEach((o) => {
-      total += Number(o.total || 0);
+      const orderTotal = Number(o.total || 0);
+      const orderPaid = Number(o.paid_amount ?? orderTotal);
+      const orderRem = Number(o.remaining_amount ?? Math.max(0, orderTotal - orderPaid));
+      total += orderTotal;
       tax += Number(o.tax || 0);
+      remaining += orderRem;
       const m = o.payment_method || "—";
-      byMethod[m] = (byMethod[m] || 0) + Number(o.total || 0);
-      if (m === "cash") cash += Number(o.total || 0); else electronic += Number(o.total || 0);
+      byMethod[m] = (byMethod[m] || 0) + orderPaid;
+      if (m === "cash") cash += orderPaid; else electronic += orderPaid;
+      const ratio = o.subtotal > 0 ? Math.max(0, o.subtotal - (o.discount || 0)) / o.subtotal : 1;
       o.items.forEach((it) => {
-        const itemRevenue = it.price * it.quantity;
+        const itemRevenue = it.price * it.quantity * ratio;
+        const itemCost = Number(it.unit_cost || 0) * it.quantity;
+        const itemProfit = itemRevenue - itemCost;
+        totalCost += itemCost;
         const key = it.product_name;
-        const cur = byProduct.get(key) || { name: it.product_name, qty: 0, revenue: 0 };
+        const cur = byProduct.get(key) || { name: it.product_name, qty: 0, revenue: 0, cost: 0, profit: 0 };
         cur.qty += it.quantity;
         cur.revenue += itemRevenue;
+        cur.cost += itemCost;
+        cur.profit += itemProfit;
         byProduct.set(key, cur);
       });
     });
+    const totalProfit = Array.from(byProduct.values()).reduce((s, p) => s + p.profit, 0);
     return {
-      total, tax, cash, electronic,
+      total, tax, cash, electronic, totalCost, totalProfit, remaining,
       count: filtered.length,
       avg: filtered.length ? total / filtered.length : 0,
       byMethod,
       products: Array.from(byProduct.values()).sort((a, b) => b.qty - a.qty),
     };
   }, [filtered]);
+
+  const customerCollectionsCash = Number(selectedShift?.customerCollectionsCash || 0);
+  const customerCollectionsCard = Number(selectedShift?.customerCollectionsCard || 0);
+  const customerCollectionsTotal = customerCollectionsCash + customerCollectionsCard;
 
   const shiftExpenses = selectedShift?.expenses || [];
   const totalExpenses = shiftExpenses.reduce((s: number, x: any) => s + Number(x.amount || 0), 0);
@@ -188,9 +203,13 @@ export const ShiftReportModal: React.FC<Props> = ({ shift, shifts = [], restaura
 
               <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "8px", marginBottom: "14px" }}>
                 {statBox("إجمالي المبيعات", `${money(agg.total)} ج.م`, "var(--success-color)")}
+                {statBox("تكلفة الخامات", `${money(agg.totalCost)} ج.م`, "#fb923c")}
+                {statBox("صافي الربح", `${money(agg.totalProfit)} ج.م`, agg.totalProfit >= 0 ? "var(--success-color)" : "var(--danger-color)")}
+                {statBox("نقدي محصل", `${money(agg.cash)} ج.م`)}
+                {statBox("إلكتروني محصل", `${money(agg.electronic)} ج.م`, "#38bdf8")}
                 {statBox("إجمالي المصروفات", `${money(totalExpenses)} ج.م`, "var(--danger-color)")}
-                {statBox("نقدي", `${money(agg.cash)} ج.م`)}
-                {statBox("إلكتروني", `${money(agg.electronic)} ج.م`, "#38bdf8")}
+                {agg.remaining > 0 && statBox("آجل على العملاء", `${money(agg.remaining)} ج.م`, "var(--warning-color)")}
+                {customerCollectionsTotal > 0 && statBox("تحصيلات العملاء", `${money(customerCollectionsTotal)} ج.م`, "#10b981")}
                 {statBox("عدد الفواتير", `${agg.count}`)}
                 {statBox("متوسط الفاتورة", `${money(agg.avg)} ج.م`)}
                 {statBox("الضريبة", `${money(agg.tax)} ج.م`, "#fb923c")}
@@ -217,7 +236,7 @@ export const ShiftReportModal: React.FC<Props> = ({ shift, shifts = [], restaura
               <h4 style={{ margin: "16px 0 6px" }}>تفصيل المنتجات المباعة</h4>
               <table style={{ width: "100%", borderCollapse: "collapse" }}>
                 <thead><tr style={{ borderBottom: "2px solid var(--border-color)" }}>
-                  <th style={th}>الصنف</th><th style={th}>الكمية</th><th style={th}>المبيعات</th>
+                  <th style={th}>الصنف</th><th style={th}>الكمية</th><th style={th}>المبيعات</th><th style={th}>التكلفة</th><th style={th}>الربح</th>
                 </tr></thead>
                 <tbody>
                   {agg.products.map((p, i) => (
@@ -225,9 +244,11 @@ export const ShiftReportModal: React.FC<Props> = ({ shift, shifts = [], restaura
                       <td style={{ ...td, fontWeight: "bold" }}>{p.name}</td>
                       <td style={td}>{p.qty}</td>
                       <td style={td}>{money(p.revenue)}</td>
+                      <td style={{ ...td, color: "#fb923c" }}>{money(p.cost)}</td>
+                      <td style={{ ...td, fontWeight: "bold", color: p.profit >= 0 ? "var(--success-color)" : "var(--danger-color)" }}>{money(p.profit)}</td>
                     </tr>
                   ))}
-                  {agg.products.length === 0 && <tr><td style={td} colSpan={3}>لا توجد مبيعات.</td></tr>}
+                  {agg.products.length === 0 && <tr><td style={td} colSpan={5}>لا توجد مبيعات.</td></tr>}
                 </tbody>
               </table>
 

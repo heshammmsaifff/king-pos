@@ -134,6 +134,8 @@ export interface NewOrderPayload {
   room_charge?: number;
   discount_percent?: number;
   shift_id?: string | null;
+  customer_id?: string | null;
+  paid_amount?: number | null;
 }
 
 export interface OrderResult {
@@ -146,6 +148,7 @@ export interface OrderResult {
     product_name: string;
     quantity: number;
     price: number;
+    unit_cost: number;
     destination: string;
     notes: string;
   }[];
@@ -156,6 +159,9 @@ export interface OrderResult {
   source: string;
   created_at: string;
   payment_method?: string | null;
+  customer_id?: string | null;
+  paid_amount: number;
+  remaining_amount: number;
   low_stock: string[];
 }
 
@@ -602,6 +608,7 @@ export interface OrderHistoryItem {
   product_name: string;
   quantity: number;
   price: number;
+  unit_cost: number;
   destination: string;
   notes: string;
 }
@@ -612,11 +619,15 @@ export interface OrderHistory {
   order_type: string;
   table_id: string | null;
   table_name?: string | null;
+  customer_id?: string | null;
+  customer_name?: string | null;
   payment_method: string | null;
   subtotal: number;
   discount: number;
   tax: number;
   total: number;
+  paid_amount: number;
+  remaining_amount: number;
   room_charge: number;
   cashier: string | null;
   created_at: string;
@@ -668,28 +679,180 @@ export async function deleteExpense(id: string): Promise<void> {
   await invoke("delete_expense", { id });
 }
 
-export interface DeletionLog {
+// ---------------------------------------------------------------------------
+// Suppliers ("التجار والموردين")
+// ---------------------------------------------------------------------------
+
+export interface Supplier {
   id: string;
+  name: string;
+  phone: string;
+  notes: string;
+  opening_balance: number;
   created_at: string;
-  cashier_name: string;
-  space_name: string;
-  action_type: string;
-  product_name: string;
-  details: string;
+  total_purchases: number;
+  total_paid: number;
+  balance: number;
 }
 
-/** Append to the void/deletion audit trail (kept in the database). */
-export async function addDeletionLog(
-  cashierName: string,
-  spaceName: string,
-  actionType: string,
-  productName: string,
-  details: string
-): Promise<void> {
-  await invoke("add_deletion_log", { cashierName, spaceName, actionType, productName, details });
+export interface SupplierTransaction {
+  id: string;
+  supplier_id: string;
+  kind: "purchase" | "payment";
+  amount: number;
+  paid_amount: number;
+  description: string;
+  cashier: string;
+  created_at: string;
 }
 
-/** The void/deletion audit trail, newest first. */
-export async function getDeletionLogs(): Promise<DeletionLog[]> {
-  return await invoke<DeletionLog[]>("get_deletion_logs");
+export async function listSuppliers(): Promise<Supplier[]> {
+  return await invoke<Supplier[]>("list_suppliers");
+}
+
+export async function saveSupplier(input: {
+  id?: string;
+  name: string;
+  phone?: string;
+  notes?: string;
+  openingBalance?: number;
+}): Promise<string> {
+  return await invoke<string>("save_supplier", {
+    id: input.id ?? "",
+    name: input.name,
+    phone: input.phone ?? "",
+    notes: input.notes ?? "",
+    openingBalance: input.openingBalance ?? 0,
+  });
+}
+
+export async function deleteSupplier(id: string): Promise<void> {
+  await invoke("delete_supplier", { id });
+}
+
+export async function addSupplierTransaction(input: {
+  supplierId: string;
+  kind: "purchase" | "payment";
+  amount: number;
+  paidAmount?: number;
+  description?: string;
+  cashier?: string;
+}): Promise<string> {
+  return await invoke<string>("add_supplier_transaction", {
+    supplierId: input.supplierId,
+    kind: input.kind,
+    amount: input.amount,
+    paidAmount: input.paidAmount ?? 0,
+    description: input.description ?? "",
+    cashier: input.cashier ?? "",
+  });
+}
+
+export async function getSupplierTransactions(supplierId: string): Promise<SupplierTransaction[]> {
+  return await invoke<SupplierTransaction[]>("get_supplier_transactions", { supplierId });
+}
+
+export async function deleteSupplierTransaction(id: string): Promise<void> {
+  await invoke("delete_supplier_transaction", { id });
+}
+
+// ---------------------------------------------------------------------------
+// Customers ("العملاء والحسابات")
+// ---------------------------------------------------------------------------
+
+export interface Customer {
+  id: string;
+  name: string;
+  phone: string;
+  notes: string;
+  opening_balance: number;
+  created_at: string;
+  orders_count: number;
+  total_billed: number;
+  total_paid: number;
+  balance: number;
+}
+
+export interface CustomerLedgerOrder {
+  kind: "order";
+  id: string;
+  order_number: number;
+  total: number;
+  paid_amount: number;
+  remaining_amount: number;
+  payment_method: string;
+  cashier: string;
+  created_at: string;
+}
+
+export interface CustomerLedgerPayment {
+  kind: "payment";
+  id: string;
+  amount: number;
+  payment_method: string;
+  note: string;
+  cashier: string;
+  created_at: string;
+}
+
+export interface CustomerLedger {
+  customer: {
+    id: string;
+    name: string;
+    phone: string;
+    notes: string;
+    opening_balance: number;
+  };
+  orders: CustomerLedgerOrder[];
+  payments: CustomerLedgerPayment[];
+}
+
+export async function listCustomers(): Promise<Customer[]> {
+  return await invoke<Customer[]>("list_customers");
+}
+
+export async function saveCustomer(input: {
+  id?: string;
+  name: string;
+  phone?: string;
+  notes?: string;
+  openingBalance?: number;
+}): Promise<string> {
+  return await invoke<string>("save_customer", {
+    id: input.id ?? "",
+    name: input.name,
+    phone: input.phone ?? "",
+    notes: input.notes ?? "",
+    openingBalance: input.openingBalance ?? 0,
+  });
+}
+
+export async function deleteCustomer(id: string): Promise<void> {
+  await invoke("delete_customer", { id });
+}
+
+export async function addCustomerPayment(input: {
+  customerId: string;
+  amount: number;
+  paymentMethod: string;
+  note?: string;
+  cashier?: string;
+  shiftId?: string | null;
+}): Promise<{ id: string; updated_shift?: any }> {
+  return await invoke<{ id: string; updated_shift?: any }>("add_customer_payment", {
+    customerId: input.customerId,
+    amount: input.amount,
+    paymentMethod: input.paymentMethod,
+    note: input.note ?? "",
+    cashier: input.cashier ?? "",
+    shiftId: input.shiftId ?? null,
+  });
+}
+
+export async function getCustomerLedger(customerId: string): Promise<CustomerLedger> {
+  return await invoke<CustomerLedger>("get_customer_ledger", { customerId });
+}
+
+export async function deleteCustomerPayment(id: string): Promise<void> {
+  await invoke("delete_customer_payment", { id });
 }
