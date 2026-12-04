@@ -13,8 +13,6 @@ interface Props {
   shift: any;
   /** All shifts (current + history) as full payloads, for the shift picker. */
   shifts?: any[];
-  /** Every table/room, to resolve room names in the per-room breakdown. */
-  spaces?: api.TableRoom[];
   restaurantName: string;
   onClose: () => void;
 }
@@ -29,7 +27,7 @@ const METHOD_FILTERS: { key: string; label: string }[] = [
 
 /** Shift report with filters by shift number and payment method. Computed from
  *  the paid-orders history (each order is tagged with its shift). PDF export. */
-export const ShiftReportModal: React.FC<Props> = ({ shift, shifts = [], spaces = [], restaurantName, onClose }) => {
+export const ShiftReportModal: React.FC<Props> = ({ shift, shifts = [], restaurantName, onClose }) => {
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [orders, setOrders] = useState<api.OrderHistory[]>([]);
@@ -47,9 +45,6 @@ export const ShiftReportModal: React.FC<Props> = ({ shift, shifts = [], spaces =
   }, [shift, shifts]);
 
   const selectedShift = allShifts.find((s) => s.id === selectedShiftId) || shift;
-
-  const roomName = (id: string | null) => spaces.find((s) => s.id === id)?.name || id || "—";
-  const isRoomId = (id: string | null) => spaces.find((s) => s.id === id)?.type === "ps_room";
 
   useEffect(() => {
     (async () => {
@@ -91,46 +86,30 @@ export const ShiftReportModal: React.FC<Props> = ({ shift, shifts = [], spaces =
 
   // Aggregates.
   const agg = useMemo(() => {
-    let total = 0, tax = 0, room = 0, cash = 0, electronic = 0;
-    let kitchenSales = 0, barSales = 0;
+    let total = 0, tax = 0, cash = 0, electronic = 0;
     const byMethod: Record<string, number> = {};
-    const byProduct = new Map<string, { name: string; qty: number; revenue: number; destination: string }>();
-    const byRoom = new Map<string, { name: string; room_revenue: number; items_revenue: number; orders: number }>();
+    const byProduct = new Map<string, { name: string; qty: number; revenue: number }>();
     filtered.forEach((o) => {
       total += Number(o.total || 0);
       tax += Number(o.tax || 0);
-      room += Number(o.room_charge || 0);
       const m = o.payment_method || "—";
       byMethod[m] = (byMethod[m] || 0) + Number(o.total || 0);
       if (m === "cash") cash += Number(o.total || 0); else electronic += Number(o.total || 0);
       o.items.forEach((it) => {
         const itemRevenue = it.price * it.quantity;
-        const dest = (it.destination || "kitchen").toLowerCase();
-        if (dest === "bar") barSales += itemRevenue;
-        else kitchenSales += itemRevenue;
-
         const key = it.product_name;
-        const cur = byProduct.get(key) || { name: it.product_name, qty: 0, revenue: 0, destination: dest };
+        const cur = byProduct.get(key) || { name: it.product_name, qty: 0, revenue: 0 };
         cur.qty += it.quantity;
         cur.revenue += itemRevenue;
         byProduct.set(key, cur);
       });
-      if (isRoomId(o.table_id)) {
-        const key = o.table_id as string;
-        const cur = byRoom.get(key) || { name: roomName(o.table_id), room_revenue: 0, items_revenue: 0, orders: 0 };
-        cur.room_revenue += Number(o.room_charge || 0);
-        cur.items_revenue += Number(o.subtotal || 0) + Number(o.tax || 0);
-        cur.orders += 1;
-        byRoom.set(key, cur);
-      }
     });
     return {
-      total, tax, room, cash, electronic, kitchenSales, barSales,
+      total, tax, cash, electronic,
       count: filtered.length,
       avg: filtered.length ? total / filtered.length : 0,
       byMethod,
       products: Array.from(byProduct.values()).sort((a, b) => b.qty - a.qty),
-      rooms: Array.from(byRoom.values()).sort((a, b) => b.room_revenue - a.room_revenue),
     };
   }, [filtered]);
 
@@ -208,13 +187,10 @@ export const ShiftReportModal: React.FC<Props> = ({ shift, shifts = [], spaces =
               </div>
 
               <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "8px", marginBottom: "14px" }}>
-                {statBox("مبيعات المطبخ", `${money(agg.kitchenSales)} ج.م`, "#fb923c")}
-                {statBox("مبيعات البار", `${money(agg.barSales)} ج.م`, "#38bdf8")}
                 {statBox("إجمالي المبيعات", `${money(agg.total)} ج.م`, "var(--success-color)")}
                 {statBox("إجمالي المصروفات", `${money(totalExpenses)} ج.م`, "var(--danger-color)")}
                 {statBox("نقدي", `${money(agg.cash)} ج.م`)}
                 {statBox("إلكتروني", `${money(agg.electronic)} ج.م`, "#38bdf8")}
-                {statBox("إيراد وقت الغرف", `${money(agg.room)} ج.م`, "#a855f7")}
                 {statBox("عدد الفواتير", `${agg.count}`)}
                 {statBox("متوسط الفاتورة", `${money(agg.avg)} ج.م`)}
                 {statBox("الضريبة", `${money(agg.tax)} ج.م`, "#fb923c")}
@@ -241,39 +217,17 @@ export const ShiftReportModal: React.FC<Props> = ({ shift, shifts = [], spaces =
               <h4 style={{ margin: "16px 0 6px" }}>تفصيل المنتجات المباعة</h4>
               <table style={{ width: "100%", borderCollapse: "collapse" }}>
                 <thead><tr style={{ borderBottom: "2px solid var(--border-color)" }}>
-                  <th style={th}>الصنف</th><th style={th}>الجهة</th><th style={th}>الكمية</th><th style={th}>المبيعات</th>
+                  <th style={th}>الصنف</th><th style={th}>الكمية</th><th style={th}>المبيعات</th>
                 </tr></thead>
                 <tbody>
                   {agg.products.map((p, i) => (
                     <tr key={i} style={{ borderBottom: "1px solid var(--border-color)" }}>
                       <td style={{ ...td, fontWeight: "bold" }}>{p.name}</td>
-                      <td style={{ ...td, color: p.destination === "bar" ? "#38bdf8" : "#fb923c" }}>
-                        {p.destination === "bar" ? "بار" : "مطبخ"}
-                      </td>
                       <td style={td}>{p.qty}</td>
                       <td style={td}>{money(p.revenue)}</td>
                     </tr>
                   ))}
-                  {agg.products.length === 0 && <tr><td style={td} colSpan={4}>لا توجد مبيعات.</td></tr>}
-                </tbody>
-              </table>
-
-              {/* Rooms */}
-              <h4 style={{ margin: "16px 0 6px" }}>تفصيل الغرف</h4>
-              <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                <thead><tr style={{ borderBottom: "2px solid var(--border-color)" }}>
-                  <th style={th}>الغرفة</th><th style={th}>إيراد الوقت</th><th style={th}>الطلبات</th><th style={th}>الإجمالي</th>
-                </tr></thead>
-                <tbody>
-                  {agg.rooms.map((r, i) => (
-                    <tr key={i} style={{ borderBottom: "1px solid var(--border-color)" }}>
-                      <td style={{ ...td, fontWeight: "bold" }}>{r.name}</td>
-                      <td style={{ ...td, color: "#a855f7" }}>{money(r.room_revenue)}</td>
-                      <td style={td}>{r.orders}</td>
-                      <td style={{ ...td, fontWeight: "bold" }}>{money(r.room_revenue + r.items_revenue)}</td>
-                    </tr>
-                  ))}
-                  {agg.rooms.length === 0 && <tr><td style={td} colSpan={4}>لا توجد جلسات غرف.</td></tr>}
+                  {agg.products.length === 0 && <tr><td style={td} colSpan={3}>لا توجد مبيعات.</td></tr>}
                 </tbody>
               </table>
 

@@ -14,15 +14,12 @@ interface AdminPageProps {
   categories: Category[];
   products: Product[];
   ingredients: Ingredient[];
-  spaces: api.TableRoom[];
   taxEnabled: boolean;
   taxRate: number;
   supervisorPin: string;
   pinProtectionEnabled: boolean;
   restaurantName: string;
   printerName: string;
-  barPrinterName: string;
-  kitchenPrinterName: string;
   cashiers: Array<{ username: string, name: string, password: string }>;
   onClose: () => void;
   onAddCategory: (category: Category) => void;
@@ -36,11 +33,6 @@ interface AdminPageProps {
   onSetCost: (ingredientId: string, cost: number) => void;
   onChangeUnit: (ingredientId: string, unitType: UnitType, unitLabel: string, factor: number) => void;
   onSetPackage: (ingredientId: string, size: number, label: string) => void;
-  onAddTableNamed: (name: string) => void;
-  onAddRoom: (name: string, hourlyRate: number) => void;
-  onUpdateSpace: (space: api.TableRoom) => void;
-  onDeleteSpace: (id: string) => void;
-  onReorderSpaces: (ids: string[]) => void;
   onSaveSettings: (settings: api.AppSettings) => void;
   onAddCashier: (username: string, name: string, password: string) => void;
   onUpdateCashier: (username: string, name: string, password: string) => void;
@@ -51,15 +43,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   categories,
   products,
   ingredients,
-  spaces,
   taxEnabled,
   taxRate,
   supervisorPin,
   pinProtectionEnabled,
   restaurantName,
   printerName,
-  barPrinterName,
-  kitchenPrinterName,
   cashiers,
   onClose,
   onAddCategory,
@@ -73,21 +62,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onSetCost,
   onChangeUnit,
   onSetPackage,
-  onAddTableNamed,
-  onAddRoom,
-  onUpdateSpace,
-  onDeleteSpace,
-  onReorderSpaces,
   onSaveSettings,
   onAddCashier,
   onUpdateCashier,
   onDeleteCashier,
 }) => {
-  const [activeTab, setActiveTab] = useState<"products" | "categories" | "ingredients" | "tables" | "cashiers" | "logs" | "shifts" | "reports" | "settings" | "financials">("products");
+  const [activeTab, setActiveTab] = useState<"products" | "categories" | "ingredients" | "cashiers" | "logs" | "shifts" | "reports" | "settings" | "financials">("products");
 
   // Category Form State
   const [catName, setCatName] = useState<string>("");
-  const [catDestination, setCatDestination] = useState<"bar" | "kitchen">("kitchen");
 
   // Product Form State
   const [prodName, setProdName] = useState<string>("");
@@ -119,14 +102,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   // "add" = تزويد (adds to stock), "set" = تعديل الرصيد (replaces it)
   const [restockMode, setRestockMode] = useState<"add" | "set">("add");
 
-  // Tables & Rooms Form State
-  const [tableNameInput, setTableNameInput] = useState<string>("");
-  const [roomNameInput, setRoomNameInput] = useState<string>("");
-  const [roomRateInput, setRoomRateInput] = useState<string>("");
-  const [editSpaceId, setEditSpaceId] = useState<string | null>(null);
-  const [editName, setEditName] = useState<string>("");
-  const [editRate, setEditRate] = useState<string>("");
-
   // Cashier Form State
   const [cashierUser, setCashierUser] = useState<string>("");
   const [cashierNameInput, setCashierNameInput] = useState<string>("");
@@ -144,8 +119,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [adminPinProtectionEnabled, setAdminPinProtectionEnabled] = useState<boolean>(pinProtectionEnabled);
   const [adminRestaurantName, setAdminRestaurantName] = useState<string>(restaurantName);
   const [adminPrinterName, setAdminPrinterName] = useState<string>(printerName);
-  const [adminBarPrinter, setAdminBarPrinter] = useState<string>(barPrinterName);
-  const [adminKitchenPrinter, setAdminKitchenPrinter] = useState<string>(kitchenPrinterName);
 
   // Deletion logs local read state
   const [deletionLogs, setDeletionLogs] = useState<any[]>([]);
@@ -175,9 +148,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setAdminPinProtectionEnabled(pinProtectionEnabled);
     setAdminRestaurantName(restaurantName || "");
     setAdminPrinterName(printerName || "");
-    setAdminBarPrinter(barPrinterName || "");
-    setAdminKitchenPrinter(kitchenPrinterName || "");
-  }, [taxEnabled, taxRate, supervisorPin, pinProtectionEnabled, restaurantName, printerName, barPrinterName, kitchenPrinterName]);
+  }, [taxEnabled, taxRate, supervisorPin, pinProtectionEnabled, restaurantName, printerName]);
 
   // Recipe helpers
   const handleAddRecipeIngredient = (ingredientId: string) => {
@@ -204,17 +175,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       return;
     }
     const newId = `cat_${Date.now()}`;
-    onAddCategory({ id: newId, name: catName, icon: "", destination: catDestination });
+    onAddCategory({ id: newId, name: catName, icon: "", destination: "kitchen" });
     setCatName("");
-    setCatDestination("kitchen");
     toast.success("تم إضافة القسم الجديد بنجاح!");
-  };
-
-  // Change an existing category's destination (bar/kitchen). save_category is an
-  // upsert and re-routes all products in the category to the new destination.
-  const handleChangeCategoryDestination = (cat: Category, destination: "bar" | "kitchen") => {
-    onAddCategory({ ...cat, destination });
-    toast.success(`تم توجيه قسم "${cat.name}" إلى ${destination === "bar" ? "البار" : "المطبخ"}.`);
   };
 
   const startEditCategory = (cat: Category) => {
@@ -478,21 +441,24 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     toast.success(`تم حفظ تكلفة ${ing.name}.`);
   };
 
-  // Change a material's unit (e.g. زجاجة → مل). The admin states how much ONE
-  // old unit equals in the new unit; stock, recipes and cost are converted.
+  // Change a material's unit (e.g. رول → متر). The admin states how much ONE
+  // old unit equals in the new unit; stock, product BOM and cost are converted.
   const handleChangeUnit = async (ing: Ingredient) => {
     // [value, type, stored label, display multiplier to the stored unit]
     const options: [string, UnitType, string, number][] = [
+      ["قطعة", "discrete", "قطعة", 1],
+      ["متر", "discrete", "متر", 1],
+      ["رول", "discrete", "رول", 1],
+      ["فرخ", "discrete", "فرخ", 1],
+      ["علبة", "discrete", "علبة", 1],
+      ["باكو", "discrete", "باكو", 1],
+      ["كيس", "discrete", "كيس", 1],
+      ["زجاجة", "discrete", "زجاجة", 1],
+      ["حبة", "discrete", "حبة", 1],
       ["جرام", "weight", "جرام", 1],
       ["كجم", "weight", "جرام", 1000],
       ["مل", "liquid", "مل", 1],
       ["لتر", "liquid", "مل", 1000],
-      ["حبة", "discrete", "حبة", 1],
-      ["علبة", "discrete", "علبة", 1],
-      ["كيس", "discrete", "كيس", 1],
-      ["باكو", "discrete", "باكو", 1],
-      ["زجاجة", "discrete", "زجاجة", 1],
-      ["قطعة", "discrete", "قطعة", 1],
     ];
     const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
     const oldUnit = esc(ing.unitLabel);
@@ -504,9 +470,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           <select id="unit-new" class="swal2-select" style="width:100%;margin:4px 0 10px;">
             ${options.map(([v]) => `<option value="${v}">${v}</option>`).join("")}
           </select>
-          <label>كل 1 ${oldUnit} = كام <span id="unit-new-label">جرام</span>؟</label>
-          <input id="unit-factor" type="number" min="0" step="any" class="swal2-input" style="width:100%;margin:4px 0;" placeholder="مثال: 750" />
-          <div style="font-size:0.8rem;color:#64748b;">الرصيد والوصفات وحد التنبيه والتكلفة هيتحولوا تلقائيًا.</div>
+          <label>كل 1 ${oldUnit} = كام <span id="unit-new-label">قطعة</span>؟</label>
+          <input id="unit-factor" type="number" min="0" step="any" class="swal2-input" style="width:100%;margin:4px 0;" placeholder="مثال: 50" />
+          <div style="font-size:0.8rem;color:#64748b;">الرصيد وتكلفة المنتجات وحد التنبيه هيتحولوا تلقائيًا.</div>
         </div>`,
       didOpen: () => {
         const sel = document.getElementById("unit-new") as HTMLSelectElement;
@@ -540,7 +506,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       html: `<div style="text-align:right;line-height:2;">
           <div>1 ${oldUnit} = <b>${esc(shown)}</b></div>
           <div>الرصيد الجديد: <b>${esc(newStock)}</b></div>
-          <div>الوصفات اللي هتتحوّل: <b>${usedIn}</b> منتج</div>
+          <div>المنتجات المرتبطة اللي هتتحوّل: <b>${usedIn}</b> منتج</div>
         </div>`,
       icon: "warning",
       showCancelButton: true,
@@ -557,7 +523,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   // Define the package the material is bought in: its name and how many
   // g / ml / pieces one package holds. Blank size clears it.
   const handleEditPackage = async (ing: Ingredient) => {
-    const labels = ["زجاجة", "علبة", "كيس", "باكو", "كرتونة", "جركن", "شوال"];
+    const labels = ["رول", "كرتونة", "علبة", "باكو", "كيس", "جركن", "زجاجة", "شوال"];
     const base = ing.unitLabel;
     const current = ing.packageLabel || labels[0];
     const result = await Swal.fire({
@@ -570,7 +536,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           <label>العبوة الواحدة فيها كام ${base}؟</label>
           <input id="pkg-size" type="number" min="0" step="any" class="swal2-input" style="width:100%;margin:4px 0;"
             placeholder="مثال: 750" value="${ing.packageSize || ""}" />
-          <div style="font-size:0.8rem;color:#64748b;">اتركها فاضية لإلغاء العبوة. الرصيد والوصفات هيفضلوا بال${base}.</div>
+          <div style="font-size:0.8rem;color:#64748b;">اتركها فاضية لإلغاء العبوة. الرصيد واستهلاك المنتجات هيفضلوا بال${base}.</div>
         </div>`,
       preConfirm: () => {
         const label = (document.getElementById("pkg-label") as HTMLSelectElement).value;
@@ -615,64 +581,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     }
   };
 
-  const handleAddTableSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = tableNameInput.trim();
-    if (!trimmed) {
-      toast.error("الرجاء إدخال اسم/رقم الطاولة.");
-      return;
-    }
-    onAddTableNamed(trimmed);
-    setTableNameInput("");
-  };
-
-  const handleAddRoomSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const name = roomNameInput.trim();
-    const rate = parseFloat(roomRateInput);
-    if (!name) {
-      toast.error("الرجاء إدخال اسم الغرفة.");
-      return;
-    }
-    if (isNaN(rate) || rate < 0) {
-      toast.error("الرجاء إدخال سعر ساعة صحيح.");
-      return;
-    }
-    onAddRoom(name, rate);
-    setRoomNameInput("");
-    setRoomRateInput("");
-  };
-
-  const startEditSpace = (space: api.TableRoom) => {
-    setEditSpaceId(space.id);
-    setEditName(space.name);
-    setEditRate(space.hourly_rate != null ? String(space.hourly_rate) : "");
-  };
-
-  const saveEditSpace = (space: api.TableRoom) => {
-    const name = editName.trim();
-    if (!name) {
-      toast.error("الاسم لا يمكن أن يكون فارغاً.");
-      return;
-    }
-    const rate = space.type === "ps_room" ? parseFloat(editRate) : null;
-    if (space.type === "ps_room" && (rate === null || isNaN(rate) || rate < 0)) {
-      toast.error("سعر ساعة غير صحيح.");
-      return;
-    }
-    onUpdateSpace({ ...space, name, hourly_rate: rate });
-    setEditSpaceId(null);
-  };
-
-  // Move a space up/down in the display order and persist the new order.
-  const moveSpace = (index: number, dir: -1 | 1) => {
-    const target = index + dir;
-    if (target < 0 || target >= spaces.length) return;
-    const ids = spaces.map((s) => s.id);
-    [ids[index], ids[target]] = [ids[target], ids[index]];
-    onReorderSpaces(ids);
-  };
-
   const handleAddCashierSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const username = cashierUser.trim().toLowerCase();
@@ -714,7 +622,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     }
     const content = `
 ==========================================
-        ${adminRestaurantName || "nu"}
+        ${adminRestaurantName || "الملك للطباعة"}
         طباعة تجريبية - ${label}
 ==========================================
 الطابعة : ${name}
@@ -813,8 +721,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       pinProtectionEnabled: adminPinProtectionEnabled,
       restaurantName: adminRestaurantName,
       printerName: adminPrinterName,
-      barPrinterName: adminBarPrinter,
-      kitchenPrinterName: adminKitchenPrinter,
     });
   };
 
@@ -825,28 +731,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       return;
     }
     const totalExp = sh.totalExpenses || 0;
-    const cap = sh.captainTakeaway || 0;
-    const capCard = sh.captainTakeawayCard || 0;
-    const cashCombined = (sh.totalSalesCash || 0) + cap;
+    const cashCombined = (sh.totalSalesCash || 0) + (sh.captainTakeaway || 0);
     const expected = (sh.openingCash || 0) + cashCombined - totalExp;
-    const salesTotal = (sh.totalSalesCash || 0) + (sh.totalSalesCard || 0) + cap;
+    const salesTotal = cashCombined + (sh.totalSalesCard || 0);
     const diff = sh.difference !== undefined ? sh.difference : (sh.actualCash || 0) - expected;
     const diffText = diff === 0 ? "متطابق" : diff < 0 ? `عجز (${diff.toFixed(2)} ج.م)` : `زيادة (+${diff.toFixed(2)} ج.م)`;
 
-    let kitchenSales = sh.kitchenSales || 0;
-    let barSales = sh.barSales || 0;
-    if (kitchenSales === 0 && barSales === 0 && Array.isArray(sh.soldItems) && sh.soldItems.length > 0) {
-      sh.soldItems.forEach((it: any) => {
-        const dest = it.destination || products?.find((p) => p.id === it.productId)?.destination || "kitchen";
-        const amt = (Number(it.price) || 0) * (Number(it.quantity) || 1);
-        if (dest === "bar") barSales += amt;
-        else kitchenSales += amt;
-      });
-    }
-
     const content = `
 ==========================================
-       ${restaurantName || "nu"}
+       ${restaurantName || "الملك للطباعة"}
        تقرير إغلاق الوردية (إعادة طباعة)
 ==========================================
 رقم الوردية: ${sh.seq ?? String(sh.id).replace("shift_", "")}
@@ -855,10 +748,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 تاريخ القفل: ${sh.closedAt || "-"}
 ------------------------------------------
 مبلغ فتح الدرج  : ${(sh.openingCash || 0).toFixed(2)} ج.م
-مبيعات كاش (كاشير): ${(sh.totalSalesCash || 0).toFixed(2)} ج.م
-${cap > 0 ? `تيك أواي كابتن (نقدي): ${cap.toFixed(2)} ج.م\nإجمالي الكاش       : ${cashCombined.toFixed(2)} ج.م\n` : ""}مبيعات فيزا/إلكتروني: ${(sh.totalSalesCard || 0).toFixed(2)} ج.م
-${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.م\n` : ""}مبيعات المطبخ    : ${kitchenSales.toFixed(2)} ج.م
-مبيعات البار     : ${barSales.toFixed(2)} ج.م
+مبيعات كاش      : ${cashCombined.toFixed(2)} ج.م
+مبيعات إلكتروني : ${(sh.totalSalesCard || 0).toFixed(2)} ج.م
 مجموع المبيعات  : ${salesTotal.toFixed(2)} ج.م
 عدد الفواتير    : ${sh.salesCount || 0}
 إجمالي المصروفات: ${totalExp.toFixed(2)} ج.م
@@ -885,7 +776,7 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
     } else if (type === "liquid") {
       setIngUnitLabel("مل");
     } else {
-      setIngUnitLabel("حبة");
+      setIngUnitLabel("قطعة");
     }
   };
 
@@ -935,7 +826,6 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
             { id: "products", label: "إدارة المنتجات" },
             { id: "categories", label: "إدارة الأقسام" },
             { id: "ingredients", label: "إدارة خامات المخزن" },
-            { id: "tables", label: "الطاولات والغرف" },
             { id: "cashiers", label: "إدارة الكاشيرية" },
             { id: "logs", label: "سجل الإلغاءات" },
             { id: "shifts", label: "سجل الورديات" },
@@ -990,7 +880,7 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
                       className="search-input"
                       value={prodName}
                       onChange={(e) => setProdName(e.target.value)}
-                      placeholder="مثال: ليمون نعناع..."
+                      placeholder="مثال: بانر عادي، كروت شخصية، استيكر..."
                       style={{ padding: "8px 12px" }}
                     />
                   </div>
@@ -1062,7 +952,7 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
                   </div>
 
                   <div style={{ borderTop: "1px dashed var(--border-color)", paddingTop: "12px", marginTop: "5px" }}>
-                    <h5 style={{ fontWeight: "bold", marginBottom: "8px", fontSize: "0.85rem" }}>وصفة تحضير المنتج (المكونات) <span style={{ color: "var(--text-secondary)", fontWeight: "normal" }}>(اختياري)</span>:</h5>
+                    <h5 style={{ fontWeight: "bold", marginBottom: "8px", fontSize: "0.85rem" }}>خامات ومكونات المنتج (التكلفة والمخزون) <span style={{ color: "var(--text-secondary)", fontWeight: "normal" }}>(اختياري)</span>:</h5>
                     <select
                       onChange={(e) => {
                         if (e.target.value) {
@@ -1081,7 +971,7 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
                         marginBottom: "10px"
                       }}
                     >
-                      <option value="">+ إضافة مادة خام للوصفة...</option>
+                      <option value="">+ إضافة خامة للمنتج...</option>
                       {ingredients
                         .filter((ing) => !prodRecipe.some((item) => item.ingredientId === ing.id))
                         .map((ing) => (
@@ -1264,21 +1154,9 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
                       className="search-input"
                       value={catName}
                       onChange={(e) => setCatName(e.target.value)}
-                      placeholder="مثال: عصائر طازجة، طواجن..."
+                      placeholder="مثال: بانر وفلكس، مطبوعات ورقية، أدوات طباعة..."
                       style={{ padding: "8px 12px" }}
                     />
-                  </div>
-
-                  <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
-                    <label style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>وجهة التحضير (تُطبع بونات هذا القسم على):</label>
-                    <select
-                      value={catDestination}
-                      onChange={(e) => setCatDestination(e.target.value as "bar" | "kitchen")}
-                      style={{ padding: "8px 12px", borderRadius: "var(--radius-md)", border: "1px solid var(--border-color)", backgroundColor: "var(--bg-tertiary)", color: "var(--text-primary)" }}
-                    >
-                      <option value="kitchen">المطبخ 🍳</option>
-                      <option value="bar">البار ☕</option>
-                    </select>
                   </div>
 
                   <button type="submit" className="btn-primary" style={{ width: "100%", padding: "10px" }}>
@@ -1341,17 +1219,6 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
                         </button>
                       )}
                       {cat.id !== "all" && (
-                        <select
-                          value={cat.destination || "kitchen"}
-                          onChange={(e) => handleChangeCategoryDestination(cat, e.target.value as "bar" | "kitchen")}
-                          style={{ padding: "5px 8px", borderRadius: "6px", border: "1px solid var(--border-color)", backgroundColor: "var(--bg-tertiary)", color: "var(--text-primary)", fontSize: "0.8rem" }}
-                          title="وجهة التحضير"
-                        >
-                          <option value="kitchen">المطبخ</option>
-                          <option value="bar">البار</option>
-                        </select>
-                      )}
-                      {cat.id !== "all" && (
                         <button
                           onClick={() => {
                             Swal.fire({
@@ -1404,7 +1271,7 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
                       className="search-input"
                       value={ingName}
                       onChange={(e) => setIngName(e.target.value)}
-                      placeholder="مثال: نعناع طازج، قهوة تركي..."
+                      placeholder="مثال: رول بانر، حبر طباعة، ورق كوشيه، حلقات..."
                       style={{ padding: "8px 12px" }}
                     />
                   </div>
@@ -1425,7 +1292,7 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
                       >
                         <option value="weight">أوزان (جرام / كجم)</option>
                         <option value="liquid">سوائل (مل / لتر)</option>
-                        <option value="discrete">قطع وعبوات (حبة، علبة...)</option>
+                        <option value="discrete">قطع وعبوات (قطعة، متر، رول...)</option>
                       </select>
                     </div>
 
@@ -1477,11 +1344,15 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
                             color: "var(--text-primary)"
                           }}
                         >
-                          <option value="حبة">حبة (قطعة)</option>
+                          <option value="قطعة">قطعة</option>
+                          <option value="متر">متر</option>
+                          <option value="رول">رول</option>
+                          <option value="فرخ">فرخ</option>
                           <option value="علبة">علبة</option>
-                          <option value="كيس">كيس</option>
                           <option value="باكو">باكو</option>
+                          <option value="كيس">كيس</option>
                           <option value="زجاجة">زجاجة</option>
+                          <option value="حبة">حبة</option>
                         </select>
                       )}
                     </div>
@@ -1805,178 +1676,6 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
             </>
           )}
 
-          {/* TAB: TABLES */}
-          {activeTab === "tables" && (
-            <>
-              {/* Add forms (table + room) */}
-              <div style={{ display: "flex", flexDirection: "column", gap: "20px", height: "fit-content" }}>
-                {/* Add Table */}
-                <div style={{ display: "flex", flexDirection: "column", gap: "12px", backgroundColor: "var(--bg-secondary)", padding: "20px", borderRadius: "var(--radius-lg)", border: "1px solid var(--border-color)" }}>
-                  <h3 style={{ fontWeight: "bold", margin: "0 0 5px 0", borderBottom: "1px solid var(--border-color)", paddingBottom: "10px" }}>إضافة طاولة</h3>
-                  <form onSubmit={handleAddTableSubmit} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-                    <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
-                      <label style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>اسم / رقم الطاولة:</label>
-                      <input
-                        type="text"
-                        className="search-input"
-                        value={tableNameInput}
-                        onChange={(e) => setTableNameInput(e.target.value)}
-                        placeholder="مثال: طاولة 5، صالة VIP..."
-                        style={{ padding: "8px 12px" }}
-                      />
-                    </div>
-                    <button type="submit" className="btn-primary" style={{ width: "100%", padding: "10px" }}>
-                      حفظ الطاولة
-                    </button>
-                  </form>
-                </div>
-
-                {/* Add Room */}
-                <div style={{ display: "flex", flexDirection: "column", gap: "12px", backgroundColor: "var(--bg-secondary)", padding: "20px", borderRadius: "var(--radius-lg)", border: "1px solid #7e22ce" }}>
-                  <h3 style={{ fontWeight: "bold", margin: "0 0 5px 0", borderBottom: "1px solid var(--border-color)", paddingBottom: "10px" }}>إضافة غرفة بلايستيشن</h3>
-                  <form onSubmit={handleAddRoomSubmit} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-                    <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
-                      <label style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>اسم الغرفة:</label>
-                      <input
-                        type="text"
-                        className="search-input"
-                        value={roomNameInput}
-                        onChange={(e) => setRoomNameInput(e.target.value)}
-                        placeholder="مثال: بلايستيشن 5، غرفة VIP..."
-                        style={{ padding: "8px 12px" }}
-                      />
-                    </div>
-                    <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
-                      <label style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>سعر الساعة (ج.م):</label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        className="search-input"
-                        value={roomRateInput}
-                        onChange={(e) => setRoomRateInput(e.target.value)}
-                        placeholder="مثال: 30"
-                        style={{ padding: "8px 12px" }}
-                      />
-                    </div>
-                    <button type="submit" className="btn-primary" style={{ width: "100%", padding: "10px", backgroundColor: "#7e22ce" }}>
-                      حفظ الغرفة
-                    </button>
-                  </form>
-                </div>
-              </div>
-
-              {/* Spaces list (tables + rooms) */}
-              <div style={{ display: "flex", flexDirection: "column", gap: "15px" }}>
-                <h3 style={{ fontWeight: "bold", margin: 0 }}>الطاولات والغرف الحالية</h3>
-                <div style={{ display: "flex", flexDirection: "column", gap: "8px", overflowY: "auto", maxHeight: "72vh" }}>
-                  {spaces.map((sp, spIndex) => {
-                    const isRoom = sp.type === "ps_room";
-                    const editing = editSpaceId === sp.id;
-                    return (
-                      <div
-                        key={sp.id}
-                        style={{
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: "8px",
-                          backgroundColor: "var(--bg-secondary)",
-                          padding: "12px 15px",
-                          borderRadius: "var(--radius-md)",
-                          border: `1px solid ${isRoom ? "#7e22ce" : "var(--border-color)"}`,
-                        }}
-                      >
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                          <div>
-                            <strong style={{ display: "block" }}>{sp.name}</strong>
-                            <span style={{ fontSize: "0.75rem", color: "var(--text-secondary)" }}>
-                              {isRoom ? `غرفة بلايستيشن • ${(sp.hourly_rate || 0).toFixed(2)} ج.م/ساعة` : "طاولة"}
-                            </span>
-                          </div>
-                          <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-                            <button
-                              onClick={() => moveSpace(spIndex, -1)}
-                              disabled={spIndex === 0}
-                              title="تحريك لأعلى"
-                              style={{ background: "none", border: "none", color: spIndex === 0 ? "var(--border-color)" : "var(--text-secondary)", cursor: spIndex === 0 ? "default" : "pointer", fontSize: "1.05rem", fontWeight: "bold", padding: 0 }}
-                            >
-                              ▲
-                            </button>
-                            <button
-                              onClick={() => moveSpace(spIndex, 1)}
-                              disabled={spIndex === spaces.length - 1}
-                              title="تحريك لأسفل"
-                              style={{ background: "none", border: "none", color: spIndex === spaces.length - 1 ? "var(--border-color)" : "var(--text-secondary)", cursor: spIndex === spaces.length - 1 ? "default" : "pointer", fontSize: "1.05rem", fontWeight: "bold", padding: 0 }}
-                            >
-                              ▼
-                            </button>
-                            <button
-                              onClick={() => (editing ? setEditSpaceId(null) : startEditSpace(sp))}
-                              style={{ background: "none", border: "none", color: "var(--accent-color)", cursor: "pointer", fontSize: "0.85rem", fontWeight: "bold" }}
-                            >
-                              {editing ? "إلغاء" : "تعديل"}
-                            </button>
-                            <button
-                              onClick={() => {
-                                Swal.fire({
-                                  title: "هل أنت متأكد؟",
-                                  text: `حذف "${sp.name}" نهائياً؟`,
-                                  icon: "warning",
-                                  showCancelButton: true,
-                                  confirmButtonColor: "#ef4444",
-                                  cancelButtonColor: "#6b7280",
-                                  confirmButtonText: "نعم، احذف",
-                                  cancelButtonText: "إلغاء",
-                                }).then((result) => {
-                                  if (result.isConfirmed) {
-                                    onDeleteSpace(sp.id);
-                                    toast.success("تم الحذف بنجاح!");
-                                  }
-                                });
-                              }}
-                              style={{ background: "none", border: "none", color: "var(--danger-color)", cursor: "pointer", fontSize: "0.85rem", fontWeight: "bold" }}
-                            >
-                              حذف
-                            </button>
-                          </div>
-                        </div>
-
-                        {editing && (
-                          <div style={{ display: "flex", gap: "8px", alignItems: "center", paddingTop: "8px", borderTop: "1px dashed var(--border-color)", flexWrap: "wrap" }}>
-                            <input
-                              type="text"
-                              value={editName}
-                              onChange={(e) => setEditName(e.target.value)}
-                              placeholder="الاسم"
-                              style={{ flex: 1, minWidth: "120px", padding: "6px 10px", borderRadius: "4px", border: "1px solid var(--border-color)", backgroundColor: "var(--bg-tertiary)", color: "var(--text-primary)" }}
-                            />
-                            {isRoom && (
-                              <input
-                                type="number"
-                                step="0.01"
-                                min="0"
-                                value={editRate}
-                                onChange={(e) => setEditRate(e.target.value)}
-                                placeholder="سعر الساعة"
-                                style={{ width: "110px", padding: "6px 10px", borderRadius: "4px", border: "1px solid var(--border-color)", backgroundColor: "var(--bg-tertiary)", color: "var(--text-primary)" }}
-                              />
-                            )}
-                            <button className="btn-primary" style={{ padding: "6px 14px", fontSize: "0.8rem" }} onClick={() => saveEditSpace(sp)}>
-                              حفظ
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                  {spaces.length === 0 && (
-                    <span style={{ color: "var(--text-secondary)" }}>لا توجد طاولات أو غرف بعد.</span>
-                  )}
-                </div>
-              </div>
-            </>
-          )}
-
           {/* TAB: CASHIERS */}
           {activeTab === "cashiers" && (
             <>
@@ -2136,7 +1835,7 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
                       <tr style={{ borderBottom: "2px solid var(--border-color)", color: "var(--text-secondary)" }}>
                         <th style={{ padding: "12px 10px" }}>التوقيت</th>
                         <th style={{ padding: "12px 10px" }}>الكاشير</th>
-                        <th style={{ padding: "12px 10px" }}>الطاولة / الطلب</th>
+                        <th style={{ padding: "12px 10px" }}>الطلب</th>
                         <th style={{ padding: "12px 10px" }}>نوع العملية</th>
                         <th style={{ padding: "12px 10px" }}>الصنف</th>
                         <th style={{ padding: "12px 10px" }}>التفاصيل</th>
@@ -2210,8 +1909,8 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
                     <tbody>
                       {shiftHistoryLogs.map((sh) => {
                         const totalExp = sh.totalExpenses || 0;
-                        const cap = sh.captainTakeaway || 0;
-                        const expected = sh.openingCash + sh.totalSalesCash + cap - totalExp;
+                        const cashCombined = (sh.totalSalesCash || 0) + (sh.captainTakeaway || 0);
+                        const expected = sh.openingCash + cashCombined - totalExp;
                         const diff = sh.difference !== undefined ? sh.difference : ((sh.actualCash || 0) - expected);
                         return (
                           <tr key={sh.id} style={{ borderBottom: "1px solid var(--border-color)", transition: "background-color 0.2s" }} onMouseEnter={(e) => e.currentTarget.style.backgroundColor = "var(--bg-tertiary)"} onMouseLeave={(e) => e.currentTarget.style.backgroundColor = "transparent"}>
@@ -2220,8 +1919,8 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
                             <td style={{ padding: "12px 10px", direction: "ltr", textAlign: "right" }}>{sh.openedAt}</td>
                             <td style={{ padding: "12px 10px", direction: "ltr", textAlign: "right" }}>{sh.closedAt || "غير محدد"}</td>
                             <td style={{ padding: "12px 10px" }}>{sh.openingCash.toFixed(2)} ج.م</td>
-                            <td style={{ padding: "12px 10px" }} title={cap > 0 ? `كاشير ${sh.totalSalesCash.toFixed(2)} + كابتن ${cap.toFixed(2)}` : undefined}>
-                              {(sh.totalSalesCash + cap).toFixed(2)} ج.م{cap > 0 ? " *" : ""}
+                            <td style={{ padding: "12px 10px" }}>
+                              {cashCombined.toFixed(2)} ج.م
                             </td>
                             <td style={{ padding: "12px 10px" }}>{sh.totalSalesCard.toFixed(2)} ج.م</td>
                             <td style={{ padding: "12px 10px", color: "var(--danger-color)" }}>{totalExp.toFixed(2)} ج.م</td>
@@ -2264,15 +1963,15 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
               
               <form onSubmit={handleSettingsSubmit} style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
                 
-                {/* Cafe/Restaurant Name Input */}
+                {/* Business Name Input */}
                 <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-                  <label style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>اسم المطعم / الكافيه:</label>
+                  <label style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>اسم المحل / النشاط:</label>
                   <input
                     type="text"
                     className="search-input"
                     value={adminRestaurantName}
                     onChange={(e) => setAdminRestaurantName(e.target.value)}
-                    placeholder="nu"
+                    placeholder="الملك للطباعة"
                     style={{ padding: "10px 14px", width: "100%", boxSizing: "border-box" }}
                   />
                 </div>
@@ -2294,41 +1993,6 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
                     </button>
                   </div>
                 </div>
-
-                {/* Bar + Kitchen printers */}
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
-                  <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-                    <label style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>طابعة البار:</label>
-                    <input
-                      type="text"
-                      className="search-input"
-                      value={adminBarPrinter}
-                      onChange={(e) => setAdminBarPrinter(e.target.value)}
-                      placeholder="اتركها فارغة لاستخدام طابعة الكاشير"
-                      style={{ padding: "10px 14px", width: "100%", boxSizing: "border-box" }}
-                    />
-                    <button type="button" className="btn-secondary" style={{ padding: "8px", fontSize: "0.8rem" }} onClick={() => handleTestPrint(adminBarPrinter, "البار")}>
-                      طباعة تجريبية للبار
-                    </button>
-                  </div>
-                  <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-                    <label style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>طابعة المطبخ:</label>
-                    <input
-                      type="text"
-                      className="search-input"
-                      value={adminKitchenPrinter}
-                      onChange={(e) => setAdminKitchenPrinter(e.target.value)}
-                      placeholder="اتركها فارغة لاستخدام طابعة الكاشير"
-                      style={{ padding: "10px 14px", width: "100%", boxSizing: "border-box" }}
-                    />
-                    <button type="button" className="btn-secondary" style={{ padding: "8px", fontSize: "0.8rem" }} onClick={() => handleTestPrint(adminKitchenPrinter, "المطبخ")}>
-                      طباعة تجريبية للمطبخ
-                    </button>
-                  </div>
-                </div>
-                <p style={{ fontSize: "0.75rem", color: "var(--text-secondary)", margin: "-4px 0 0" }}>
-                  أصناف البار تُطبع على طابعة البار، وأصناف المطبخ على طابعة المطبخ. أي خانة فارغة تستخدم طابعة الكاشير.
-                </p>
 
                 {/* Tax toggle */}
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingBottom: "10px", borderBottom: "1px solid var(--border-color)" }}>
@@ -2364,7 +2028,7 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingBottom: "10px", borderBottom: "1px solid var(--border-color)", marginTop: "10px" }}>
                   <div>
                     <strong style={{ display: "block", fontSize: "0.95rem" }}>تفعيل حماية تعديل الفواتير بالرمز (PIN)</strong>
-                    <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>طلب رمز المشرف عند حذف صنف مأكولات/مشروبات أو تقليل كميته</span>
+                    <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>طلب رمز المشرف عند دخول لوحة الإدارة وتعديل الإعدادات</span>
                   </div>
                   <input
                     type="checkbox"
@@ -2504,7 +2168,7 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
                           {topProducts.map((p, idx) => (
                             <tr key={idx} style={{ borderBottom: "1px solid var(--border-color)" }}>
                               <td style={{ padding: "10px", fontWeight: "bold" }}>{p.name}</td>
-                              <td style={{ padding: "10px" }}>{p.quantity} حبة</td>
+                              <td style={{ padding: "10px" }}>{p.quantity} قطعة</td>
                               <td style={{ padding: "10px" }}>{p.revenue.toFixed(2)} ج.م</td>
                             </tr>
                           ))}

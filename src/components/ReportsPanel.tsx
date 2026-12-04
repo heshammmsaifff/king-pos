@@ -116,8 +116,6 @@ export const ReportsPanel: React.FC = () => {
   const [usage, setUsage] = useState<any[]>([]);
   const [expenses, setExpenses] = useState<any>(null);
   const [waste, setWaste] = useState<api.WasteReport | null>(null);
-  // Product table controls: bar/kitchen filter + free-text search.
-  const [destFilter, setDestFilter] = useState<"all" | "bar" | "kitchen">("all");
   const [productSearch, setProductSearch] = useState<string>("");
   const reportRef = useRef<HTMLDivElement>(null);
 
@@ -180,19 +178,10 @@ export const ReportsPanel: React.FC = () => {
   const summary = sales?.summary;
   const totalExpenses = Number(expenses?.total || 0);
 
-  // Bar vs kitchen split, plus the filtered/searched product list.
-  const destRows: any[] = sales?.by_destination || [];
-  const destTotal = (d: string) =>
-    Number(destRows.find((x: any) => x.destination === d)?.revenue || 0);
-  const destQty = (d: string) =>
-    Number(destRows.find((x: any) => x.destination === d)?.qty || 0);
-
   const allProducts: any[] = sales?.by_product || [];
   const visibleProducts = allProducts.filter((p) => {
-    const matchesDest = destFilter === "all" || (p.destination || "kitchen") === destFilter;
     const q = productSearch.trim().toLowerCase();
-    const matchesSearch = !q || String(p.name || "").toLowerCase().includes(q);
-    return matchesDest && matchesSearch;
+    return !q || String(p.name || "").toLowerCase().includes(q);
   });
   const visibleQty = visibleProducts.reduce((s, p) => s + Number(p.qty || 0), 0);
   const visibleRevenue = visibleProducts.reduce((s, p) => s + Number(p.revenue || 0), 0);
@@ -240,14 +229,11 @@ export const ReportsPanel: React.FC = () => {
         {summary && (
           <>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "12px" }}>
-              {stat(`مبيعات المطبخ (${destQty("kitchen")} صنف)`, `${money(destTotal("kitchen"))} ج.م`, "#fb923c")}
-              {stat(`مبيعات البار (${destQty("bar")} صنف)`, `${money(destTotal("bar"))} ج.م`, "#38bdf8")}
               {stat("إجمالي المبيعات", `${money(summary.total)} ج.م`, "var(--success-color)")}
               {stat("عدد الفواتير", `${summary.order_count}`)}
               {stat("متوسط الفاتورة", `${money(summary.avg)} ج.م`)}
               {stat("نقدي (كاش)", `${money(summary.cash)} ج.م`)}
               {stat("إلكتروني (فيزا/محافظ)", `${money(summary.card)} ج.م`, "#38bdf8")}
-              {stat("إيراد وقت الغرف", `${money(summary.room)} ج.م`, "#a855f7")}
               {stat("إجمالي المصروفات", `${money(totalExpenses)} ج.م`, "var(--danger-color)")}
               {stat("الضريبة المحصّلة", `${money(summary.tax)} ج.م`, "#fb923c")}
             </div>
@@ -285,32 +271,9 @@ export const ReportsPanel: React.FC = () => {
               </div>
             </div>
 
-            {/* Top products */}
-            {/* Bar vs kitchen split */}
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px", marginTop: "20px" }}>
-              {stat(`مبيعات البار (${destQty("bar")} صنف)`, `${money(destTotal("bar"))} ج.م`, "#38bdf8")}
-              {stat(`مبيعات المطبخ (${destQty("kitchen")} صنف)`, `${money(destTotal("kitchen"))} ج.م`, "#fb923c")}
-            </div>
-
-            {/* All sold products, filterable by destination and searchable */}
+            {/* All sold products, searchable */}
             <Section title="كل الأصناف المباعة">
               <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center", marginBottom: "12px" }}>
-                <div style={{ display: "flex", gap: "6px" }}>
-                  {([
-                    { id: "all", label: "الكل" },
-                    { id: "bar", label: "البار" },
-                    { id: "kitchen", label: "المطبخ" },
-                  ] as const).map((f) => (
-                    <button
-                      key={f.id}
-                      className={destFilter === f.id ? "btn-primary" : "btn-secondary"}
-                      style={{ padding: "7px 16px", fontSize: "0.85rem" }}
-                      onClick={() => setDestFilter(f.id)}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
                 <input
                   type="text"
                   value={productSearch}
@@ -326,42 +289,18 @@ export const ReportsPanel: React.FC = () => {
 
               <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}>
                 <thead><tr style={{ borderBottom: "2px solid var(--border-color)" }}>
-                  <th style={th}>الصنف</th><th style={th}>القسم</th><th style={th}>الوجهة</th><th style={th}>الكمية</th><th style={th}>المبيعات</th>
+                  <th style={th}>الصنف</th><th style={th}>القسم</th><th style={th}>الكمية</th><th style={th}>المبيعات</th>
                 </tr></thead>
                 <tbody>
                   {visibleProducts.map((p: any, i: number) => (
                     <tr key={i} style={{ borderBottom: "1px solid var(--border-color)" }}>
                       <td style={{ ...td, fontWeight: "bold" }}>{p.name}</td>
                       <td style={{ ...td, color: "var(--text-secondary)" }}>{p.category || "—"}</td>
-                      <td style={{ ...td, color: (p.destination || "kitchen") === "bar" ? "#38bdf8" : "#fb923c" }}>
-                        {(p.destination || "kitchen") === "bar" ? "بار" : "مطبخ"}
-                      </td>
                       <td style={td}>{p.qty}</td>
                       <td style={td}>{money(p.revenue)}</td>
                     </tr>
                   ))}
-                  {visibleProducts.length === 0 && <tr><td style={td} colSpan={5}>لا توجد أصناف مطابقة.</td></tr>}
-                </tbody>
-              </table>
-            </Section>
-
-            {/* Per room */}
-            <Section title="تفصيل الغرف (وقت اللعب + الطلبات)">
-              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}>
-                <thead><tr style={{ borderBottom: "2px solid var(--border-color)" }}>
-                  <th style={th}>الغرفة</th><th style={th}>عدد الفواتير</th><th style={th}>إيراد الوقت</th><th style={th}>الطلبات</th><th style={th}>الإجمالي</th>
-                </tr></thead>
-                <tbody>
-                  {(sales.by_room || []).map((r: any, i: number) => (
-                    <tr key={i} style={{ borderBottom: "1px solid var(--border-color)" }}>
-                      <td style={{ ...td, fontWeight: "bold" }}>{r.name}</td>
-                      <td style={td}>{r.orders}</td>
-                      <td style={{ ...td, color: "#a855f7" }}>{money(r.room_revenue)}</td>
-                      <td style={td}>{money(r.items_revenue)}</td>
-                      <td style={{ ...td, fontWeight: "bold" }}>{money(r.total)}</td>
-                    </tr>
-                  ))}
-                  {(!sales.by_room || sales.by_room.length === 0) && <tr><td style={td} colSpan={5}>لا توجد جلسات غرف في هذه الفترة.</td></tr>}
+                  {visibleProducts.length === 0 && <tr><td style={td} colSpan={4}>لا توجد أصناف مطابقة.</td></tr>}
                 </tbody>
               </table>
             </Section>

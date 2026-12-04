@@ -3,7 +3,6 @@ mod db;
 mod models;
 mod print;
 mod raster;
-mod server;
 
 use models::*;
 use rusqlite::Connection;
@@ -11,7 +10,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tauri::{Manager, State};
 
-/// Shared SQLite handle managed by Tauri and the LAN server.
+/// Shared SQLite handle managed by Tauri.
 pub struct DbState(pub Arc<Mutex<Connection>>);
 
 /// Map any error to a String for the Tauri command boundary.
@@ -315,7 +314,7 @@ fn restore_database(app: tauri::AppHandle, base64_data: String) -> Result<String
     let data_dir = app.path().app_data_dir().map_err(to_err)?;
     std::fs::create_dir_all(&data_dir).ok();
 
-    // Write to a temp file and validate it is a real nu POS database before we
+    // Write to a temp file and validate it is a real POS database before we
     // accept it (must be a valid SQLite file with the core tables).
     let tmp = data_dir.join("pos.db.import.tmp");
     std::fs::write(&tmp, &bytes).map_err(to_err)?;
@@ -339,7 +338,7 @@ fn restore_database(app: tauri::AppHandle, base64_data: String) -> Result<String
         }
         _ => {
             let _ = std::fs::remove_file(&tmp);
-            Err("الملف المحدد ليس قاعدة بيانات صالحة لنظام nu.".to_string())
+            Err("الملف المحدد ليس قاعدة بيانات صالحة للنظام.".to_string())
         }
     }
 }
@@ -682,13 +681,7 @@ pub fn run() {
             let conn = db::open(&db_path).expect("failed to open database");
             let shared = Arc::new(Mutex::new(conn));
 
-            app.manage(DbState(shared.clone()));
-
-            // Start the LAN server for the Captain app.
-            server::spawn(server::AppState {
-                db: shared,
-                app: app.handle().clone(),
-            });
+            app.manage(DbState(shared));
 
             Ok(())
         })

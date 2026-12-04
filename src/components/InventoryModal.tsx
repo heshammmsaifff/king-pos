@@ -30,7 +30,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
             <input
               type="text"
               className="search-input"
-              placeholder="ابحث عن خامة (بن، حليب، سكر...)"
+              placeholder="ابحث عن خامة (بانر، حبر، ورق، حلقات...)"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
             />

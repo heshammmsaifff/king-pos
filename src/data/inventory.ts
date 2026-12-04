@@ -5,11 +5,11 @@ export interface Ingredient {
   name: string;
   stock: number; // internally stored in lowest unit (Grams, Milliliters, or Pieces)
   unitType: UnitType;
-  unitLabel: string; // e.g. "حبة", "علبة", "كيس", "باكو", "زجاجة", "جرام", "مل"
+  unitLabel: string; // e.g. "قطعة", "متر", "رول", "فرخ", "علبة", "جرام", "مل"
   minStockAlert: number; // threshold in lowest unit
   costPerUnit?: number; // cost of ONE lowest unit (per gram / ml / piece)
-  packageSize?: number; // purchase package in lowest unit (e.g. 750 ml bottle), 0 = none
-  packageLabel?: string; // e.g. "زجاجة", "علبة", "كرتونة"
+  packageSize?: number; // purchase package in lowest unit (e.g. 50 m roll), 0 = none
+  packageLabel?: string; // e.g. "رول", "علبة", "كرتونة"
 }
 
 /** Stock expressed in packages, e.g. "≈ 6.5 زجاجة" ("" when no package is set). */

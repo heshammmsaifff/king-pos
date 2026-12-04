@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "ticket-pos",
+  "productName": "king-printing-pos",
   "version": "1.2.0",
-  "identifier": "com.hesham.ticket-pos",
+  "identifier": "com.king.printing-pos",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "nu",
+        "title": "الملك للطباعة",
         "width": 1280,
         "height": 800,
         "minWidth": 900,
@@ -37,8 +37,7 @@
     ],
     "windows": {
       "nsis": {
-        "installMode": "perMachine",
-        "installerHooks": "./installer-hooks.nsh"
+        "installMode": "perMachine"
       }
     }
   }

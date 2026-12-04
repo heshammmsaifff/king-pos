@@ -37,7 +37,7 @@ export const WelcomeModal: React.FC<Props> = ({ onOpenAdmin, onDismiss }) => {
       <div className="modal-content" style={{ maxWidth: "520px" }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header" style={{ backgroundColor: "var(--accent-color)", color: "#fff" }}>
           <h3 className="modal-title" style={{ width: "100%", textAlign: "center" }}>
-            أهلاً بك في نظام nu 👋
+            أهلاً بك في نظام الملك للطباعة 👋
           </h3>
         </div>
 
@@ -48,10 +48,9 @@ export const WelcomeModal: React.FC<Props> = ({ onOpenAdmin, onDismiss }) => {
 
           <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
             {step(1, "غيّر بيانات الدخول", "من «إدارة الكاشيرية» غيّر كلمة مرور المستخدم admin، ومن «الإعدادات العامة» غيّر رمز المشرف (الافتراضي 0000).")}
-            {step(2, "أضف الأقسام والمنتجات", "من «إدارة الأقسام» ثم «إدارة المنتجات» أضف قائمتك، وحدد لكل منتج البار أو المطبخ.")}
-            {step(3, "أضف خامات المخزن (اختياري)", "من «إدارة خامات المخزن» لو حابب تتبع المخزون تلقائيًا عند البيع.")}
-            {step(4, "أضف الطاولات والغرف", "من «الطاولات والغرف» أضف طاولاتك وغرف البلايستيشن بأسعار الساعة.")}
-            {step(5, "اضبط الطابعات", "من «الإعدادات العامة» أدخل أسماء طابعات الكاشير/البار/المطبخ وجرّبها.")}
+            {step(2, "أضف الأقسام والمنتجات", "من «إدارة الأقسام» ثم «إدارة المنتجات» أضف أصناف المحل وأسعارها.")}
+            {step(3, "أضف خامات المخزن (اختياري)", "من «إدارة خامات المخزن» لو حابب تتبع استهلاك الخامات وتكلفتها تلقائيًا عند البيع.")}
+            {step(4, "اضبط الطابعة", "من «الإعدادات العامة» أدخل اسم طابعة الفواتير/الكاشير وجرّبها.")}
           </div>
 
           <div style={{ backgroundColor: "var(--bg-primary)", borderRadius: "var(--radius-md)", padding: "12px", fontSize: "0.82rem", color: "var(--text-secondary)" }}>

@@ -52,18 +52,14 @@ const m = (n: number) => n.toFixed(2);
 export function buildReceiptText(d: ReceiptData): string {
   const L: string[] = [];
   L.push("#!doc:ltr");
-  // Brand logo (image) with the tagline beneath it, instead of a text name.
+  // Brand logo (king.png) with the shop name beneath it.
   L.push("[logo]");
-  L.push("#!cs Café & Restaurant");
+  L.push(`#!cs ${d.restaurantName || "الملك للطباعة"}`);
   if (d.copyNote) L.push(`#!c ${d.copyNote}`);
   L.push("[hr]");
 
-  // Dine-in space name shown prominently in a border (the name already says
-  // "table 3" / "room 1" etc.); takeaway noted plainly.
   if (d.tableLabel && d.tableLabel.trim()) {
     L.push(`#!hx ${d.tableLabel.trim()}`);
-  } else {
-    L.push("#!c TAKEAWAY - تيك أواي");
   }
 
   const PAY_LABELS: Record<string, string> = {
@@ -103,13 +99,13 @@ export function buildReceiptText(d: ReceiptData): string {
   }
   L.push(`#!bs TOTAL\t${m(d.total)} EGP`);
   L.push("[hr]");
-  L.push("#!c Thank you!");
-  L.push("#!c شكراً لزيارتكم");
+  L.push("#!c شكراً لتعاملكم معنا");
 
-  // Contact footer at the very bottom: address on the right, phone on the left.
+  // Contact footer at the very bottom: address and single mobile number.
   L.push("[hr]");
-  L.push("#!r شارع كفر العدوي - برج ابو درهوس");
-  L.push("#!l 01067674340 - 01214447212");
+  L.push("#!c فاقوس. شارع الدروس. أمام فرع اتصالات");
+  L.push("#!c بجوار مدرسة المنشأة");
+  L.push("#!bc 01061514136");
 
   return L.join("\n");
 }

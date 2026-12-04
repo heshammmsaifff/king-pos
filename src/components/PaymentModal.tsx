@@ -16,25 +16,14 @@ interface PaymentModalProps {
   taxRate: number;
   /** Cart lines with their per-product minimum price (discount floor). */
   items?: DiscountItem[];
-  /** Room billing context (only when settling a PS room with elapsed time). */
-  isRoom?: boolean;
-  roomName?: string;
-  roomSeconds?: number;
-  roomDefaultRate?: number;
   onClose: () => void;
-  onPrintCopyWithOverrides?: (
-    hourlyRateOverride: number | undefined,
-    roomSecondsOverride: number | undefined,
-    discountPercent: number
-  ) => void;
+  onPrintCopyWithOverrides?: (discountPercent: number) => void;
   onPaymentComplete: (
     method: PaymentMethod,
     amountReceived: number,
     change: number,
     printReceipt: boolean,
-    hourlyRateOverride: number | undefined,
-    discountPercent: number,
-    roomSecondsOverride: number | undefined
+    discountPercent: number
   ) => void;
 }
 
@@ -50,39 +39,20 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   taxEnabled,
   taxRate,
   items = [],
-  isRoom = false,
-  roomName = "",
-  roomSeconds = 0,
-  roomDefaultRate = 0,
   onClose,
   onPrintCopyWithOverrides,
   onPaymentComplete,
 }) => {
   const [method, setMethod] = useState<PaymentMethod>("cash");
   const [printReceipt, setPrintReceipt] = useState<boolean>(true);
-  const [rateInput, setRateInput] = useState<string>(String(roomDefaultRate ?? 0));
   const [discountInput, setDiscountInput] = useState<string>("");
-
-  // Room time is fully editable by the cashier (hours + minutes), starting from
-  // the actual elapsed time; the cashier may bill more or less than reality.
-  const [hoursInput, setHoursInput] = useState<string>(String(Math.floor(roomSeconds / 3600)));
-  const [minutesInput, setMinutesInput] = useState<string>(String(Math.floor((roomSeconds % 3600) / 60)));
-
-  const isRoomBill = isRoom && roomSeconds > 0;
-  const overrideSeconds = isRoomBill
-    ? Math.max(0, (parseInt(hoursInput, 10) || 0) * 3600 + (parseInt(minutesInput, 10) || 0) * 60)
-    : 0;
-  const billsRoom = isRoomBill && overrideSeconds > 0;
-  const parsedRate = parseFloat(rateInput);
-  const effectiveRate = billsRoom && !isNaN(parsedRate) && parsedRate >= 0 ? parsedRate : roomDefaultRate;
-  const roomCharge = billsRoom ? Math.ceil((overrideSeconds / 3600) * effectiveRate) : 0;
 
   // Discount % off the items subtotal; tax applies to the discounted amount.
   const discountPercent = Math.min(100, Math.max(0, parseFloat(discountInput) || 0));
   const discountAmount = subtotal * (discountPercent / 100);
   const taxable = Math.max(0, subtotal - discountAmount);
   const tax = taxEnabled ? taxable * (taxRate / 100) : 0;
-  const effectiveTotal = taxable + tax + roomCharge;
+  const effectiveTotal = taxable + tax;
 
   // Largest discount % allowed given each product's minimum price floor. A
   // product with min_price = P and price = X allows at most (1 - P/X) * 100.
@@ -125,9 +95,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       amountReceived,
       change,
       printReceipt,
-      billsRoom ? effectiveRate : undefined,
-      discountPercent,
-      billsRoom ? overrideSeconds : undefined
+      discountPercent
     );
   };
 
@@ -185,56 +153,10 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             <div className="payment-summary" style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
               {sumRow("المجموع الفرعي:", `${subtotal.toFixed(2)} ج.م`)}
               {discountPercent > 0 && !discountBlocked && sumRow(`الخصم (${discountPercent}%):`, `-${discountAmount.toFixed(2)} ج.م`, "var(--danger-color)")}
-              {billsRoom && sumRow("وقت اللعب:", `${roomCharge.toFixed(2)} ج.م`, "#a855f7")}
               {taxEnabled && sumRow(`الضريبة (${taxRate}%):`, `${tax.toFixed(2)} ج.م`)}
               <div style={{ borderTop: "1px dashed var(--border-color)", margin: "4px 0" }} />
               {sumRow("الإجمالي المطلوب:", `${effectiveTotal.toFixed(2)} ج.م`, "var(--success-color)", true)}
             </div>
-
-            {/* PlayStation room: editable time AND hourly rate */}
-            {isRoomBill && (
-              <div style={{ backgroundColor: "var(--bg-primary)", border: "1px solid #a855f7", borderRadius: "var(--radius-md)", padding: "12px", margin: "12px 0", display: "flex", flexDirection: "column", gap: "10px" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.82rem", color: "var(--text-secondary)" }}>
-                  <span>وقت الغرفة ({roomName}) — قابل للتعديل:</span>
-                  <span style={{ direction: "ltr" }}>
-                    الفعلي: {Math.floor(roomSeconds / 3600)}س {Math.floor((roomSeconds % 3600) / 60)}د
-                  </span>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                  <label style={{ fontSize: "0.82rem", whiteSpace: "nowrap" }}>ساعات:</label>
-                  <input
-                    type="number"
-                    step="1"
-                    min="0"
-                    value={hoursInput}
-                    onChange={(e) => setHoursInput(e.target.value)}
-                    style={{ width: "70px", padding: "7px 10px", borderRadius: "6px", border: "1px solid var(--border-color)", backgroundColor: "var(--bg-tertiary)", color: "var(--text-primary)" }}
-                  />
-                  <label style={{ fontSize: "0.82rem", whiteSpace: "nowrap" }}>دقائق:</label>
-                  <input
-                    type="number"
-                    step="1"
-                    min="0"
-                    max="59"
-                    value={minutesInput}
-                    onChange={(e) => setMinutesInput(e.target.value)}
-                    style={{ width: "70px", padding: "7px 10px", borderRadius: "6px", border: "1px solid var(--border-color)", backgroundColor: "var(--bg-tertiary)", color: "var(--text-primary)" }}
-                  />
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                  <label style={{ fontSize: "0.82rem", whiteSpace: "nowrap" }}>سعر الساعة:</label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    min="0"
-                    value={rateInput}
-                    onChange={(e) => setRateInput(e.target.value)}
-                    style={{ flex: 1, padding: "7px 10px", borderRadius: "6px", border: "1px solid var(--border-color)", backgroundColor: "var(--bg-tertiary)", color: "var(--text-primary)" }}
-                  />
-                  <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>ج.م</span>
-                </div>
-              </div>
-            )}
 
             {/* Payment Method Selector */}
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginTop: "12px" }}>
@@ -301,13 +223,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 <button
                   type="button"
                   className="btn-secondary"
-                  onClick={() =>
-                    onPrintCopyWithOverrides(
-                      billsRoom ? effectiveRate : undefined,
-                      billsRoom ? overrideSeconds : undefined,
-                      discountPercent
-                    )
-                  }
+                  onClick={() => onPrintCopyWithOverrides(discountPercent)}
                   style={{
                     borderColor: "#a855f7",
                     color: "#c084fc",
@@ -316,7 +232,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                     alignItems: "center",
                     gap: "4px"
                   }}
-                  title="طباعة نسخة من الفاتورة بالوقت والسعر الحاليين دون إنهاء الطلب"
+                  title="طباعة نسخة من الفاتورة دون إنهاء الطلب"
                 >
                   📄 طباعة نسخة
                 </button>

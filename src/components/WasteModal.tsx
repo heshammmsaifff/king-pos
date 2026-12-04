@@ -119,7 +119,7 @@ export const WasteModal: React.FC<WasteModalProps> = ({ products, cashierName, o
               <textarea
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
-                placeholder="مثال: سقط على الأرض، انتهت صلاحيته، خطأ في التحضير..."
+                placeholder="مثال: خطأ طباعة، تلف خامة، قص غير سليم..."
                 rows={3}
                 style={{ padding: "9px 12px", borderRadius: "var(--radius-md)", border: "1px solid var(--border-color)", backgroundColor: "var(--bg-tertiary)", color: "var(--text-primary)", fontSize: "0.95rem", resize: "vertical" }}
               />

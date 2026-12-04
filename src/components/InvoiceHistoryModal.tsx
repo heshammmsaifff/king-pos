@@ -13,8 +13,6 @@ interface Props {
   shifts?: { id: string; seq: number }[];
   /** The currently open shift id (default filter is this shift). */
   currentShiftId?: string | null;
-  /** Tables/rooms, to show a friendly name (instead of the raw id) on reprint. */
-  spaces?: api.TableRoom[];
   /** Callback when a payment method update changes the active shift's financial aggregates. */
   onShiftUpdated?: (shift: any) => void;
   onClose: () => void;
@@ -54,11 +52,9 @@ export const InvoiceHistoryModal: React.FC<Props> = ({
   printerName,
   shifts = [],
   currentShiftId = null,
-  spaces = [],
   onShiftUpdated,
   onClose,
 }) => {
-  const spaceName = (id: string | null) => (id ? spaces.find((s) => s.id === id)?.name || id : undefined);
   const today = ymd(new Date());
   const [fromDate, setFromDate] = useState<string>(today);
   const [toDate, setToDate] = useState<string>(today);
@@ -75,12 +71,6 @@ export const InvoiceHistoryModal: React.FC<Props> = ({
   const [savingMethod, setSavingMethod] = useState<boolean>(false);
 
   const seqOf = (id: string | null) => shifts.find((s) => s.id === id)?.seq;
-
-  const getTableDisplay = (o: api.OrderHistory) => {
-    if (o.table_name) return o.table_name;
-    if (o.table_id) return spaceName(o.table_id) || o.table_id;
-    return o.order_type === "takeaway" ? "تيك أواي" : "—";
-  };
 
   const filtered = orders.filter((o) => {
     if (shiftFilter !== "all" && o.shift_id !== shiftFilter) return false;
@@ -128,12 +118,10 @@ export const InvoiceHistoryModal: React.FC<Props> = ({
       dateStr: formatDateTime12(new Date(o.created_at)),
       cashier: o.cashier || undefined,
       method: o.payment_method,
-      tableLabel: o.order_type === "dine_in" ? spaceName(o.table_id) : undefined,
       items: o.items.map((it) => ({ name: it.product_name, price: it.price, quantity: it.quantity })),
       subtotal: o.subtotal,
       discountAmount,
       discountPercent,
-      roomCharge: o.room_charge,
       taxEnabled,
       taxRate,
       tax: o.tax,
@@ -245,7 +233,6 @@ export const InvoiceHistoryModal: React.FC<Props> = ({
                   <tr style={{ borderBottom: "2px solid var(--border-color)" }}>
                     <th style={th}>رقم</th>
                     <th style={th}>التوقيت</th>
-                    <th style={th}>الطاولة</th>
                     <th style={th}>الكاشير</th>
                     <th style={th}>الدفع</th>
                     <th style={th}>الإجمالي</th>
@@ -265,9 +252,6 @@ export const InvoiceHistoryModal: React.FC<Props> = ({
                       >
                         <td style={{ ...td, fontWeight: "bold" }}>#{o.order_number}</td>
                         <td style={{ ...td, direction: "ltr", textAlign: "right", fontSize: "0.78rem" }}>{new Date(o.created_at).toLocaleString("ar-EG")}</td>
-                        <td style={{ ...td, color: o.table_id ? "var(--accent-color)" : "var(--text-secondary)" }}>
-                          {getTableDisplay(o)}
-                        </td>
                         <td style={td}>{o.cashier || "—"}</td>
                         <td style={td}>
                           <span style={{
@@ -300,11 +284,10 @@ export const InvoiceHistoryModal: React.FC<Props> = ({
                       </tr>
                       {openId === o.id && (
                         <tr>
-                          <td colSpan={7} style={{ padding: "0 9px 12px" }}>
+                          <td colSpan={6} style={{ padding: "0 9px 12px" }}>
                             <div style={{ backgroundColor: "var(--bg-primary)", borderRadius: "var(--radius-md)", padding: "14px", border: "1px solid var(--border-color)" }}>
                               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", borderBottom: "1px solid var(--border-color)", paddingBottom: "6px" }}>
                                 <span style={{ fontSize: "0.82rem", fontWeight: "bold", color: "var(--text-secondary)" }}>تفاصيل الفاتورة #{o.order_number}</span>
-                                <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>الطاولة: <strong>{getTableDisplay(o)}</strong></span>
                               </div>
                               {o.items.map((it, i) => (
                                 <div key={i} style={{ display: "flex", justifyContent: "space-between", fontSize: "0.85rem", padding: "3px 0" }}>
@@ -312,12 +295,6 @@ export const InvoiceHistoryModal: React.FC<Props> = ({
                                   <span>{money(it.price * it.quantity)} ج.م</span>
                                 </div>
                               ))}
-                              {o.room_charge > 0 && (
-                                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.85rem", padding: "3px 0", color: "#a855f7" }}>
-                                  <span>وقت اللعب</span>
-                                  <span>{money(o.room_charge)} ج.م</span>
-                                </div>
-                              )}
                               <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.85rem", padding: "6px 0 0", borderTop: "1px dashed var(--border-color)", marginTop: "6px" }}>
                                 <span>الضريبة</span>
                                 <span>{money(o.tax)} ج.م</span>
@@ -423,10 +400,6 @@ export const InvoiceHistoryModal: React.FC<Props> = ({
                 <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "6px" }}>
                   <span style={{ color: "var(--text-secondary)" }}>رقم الفاتورة:</span>
                   <strong>#{editingOrder.order_number}</strong>
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "6px" }}>
-                  <span style={{ color: "var(--text-secondary)" }}>الطاولة:</span>
-                  <strong>{getTableDisplay(editingOrder)}</strong>
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "6px" }}>
                   <span style={{ color: "var(--text-secondary)" }}>الإجمالي:</span>

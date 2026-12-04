@@ -115,8 +115,6 @@ export interface AppSettings {
   pinProtectionEnabled: boolean;
   restaurantName: string;
   printerName: string;
-  barPrinterName: string;
-  kitchenPrinterName: string;
 }
 
 export interface OrderItemInput {
@@ -424,10 +422,8 @@ export async function getSettings(): Promise<AppSettings> {
     taxRate: parseFloat(s.tax_rate ?? "14") || 0,
     supervisorPin: s.supervisor_pin ?? "1234",
     pinProtectionEnabled: s.pin_protection_enabled !== "false",
-    restaurantName: s.restaurant_name ?? "nu",
+    restaurantName: s.restaurant_name ?? "الملك للطباعة",
     printerName: s.printer_name ?? "",
-    barPrinterName: s.bar_printer_name ?? "",
-    kitchenPrinterName: s.kitchen_printer_name ?? "",
   };
 }
 
@@ -450,8 +446,6 @@ export async function saveSettings(s: AppSettings): Promise<void> {
       pin_protection_enabled: s.pinProtectionEnabled ? "true" : "false",
       restaurant_name: s.restaurantName,
       printer_name: s.printerName,
-      bar_printer_name: s.barPrinterName,
-      kitchen_printer_name: s.kitchenPrinterName,
     },
   });
 }
@@ -571,7 +565,7 @@ export async function backupDatabase(): Promise<string> {
 }
 
 /** Stage a replacement database (base64 of a .db file) to apply on next launch.
- *  Resolves to a status message; rejects if the file isn't a valid nu database. */
+ *  Resolves to a status message; rejects if the file isn't a valid database. */
 export async function restoreDatabase(base64Data: string): Promise<string> {
   return await invoke<string>("restore_database", { base64Data });
 }

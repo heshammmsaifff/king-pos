@@ -1,5 +1,4 @@
-//! Local-first SQLite data layer. This is the single source of truth for the
-//! Cashier desktop app and the LAN server that the Captain app talks to.
+//! Local-first SQLite data layer (single source of truth for the desktop POS).
 
 use crate::models::*;
 use chrono::Utc;
@@ -256,7 +255,7 @@ fn seed_if_empty(conn: &Connection) -> DbResult<()> {
         ("tax_rate", "14"),
         ("supervisor_pin", "0000"),
         ("pin_protection_enabled", "true"),
-        ("restaurant_name", "nu"),
+        ("restaurant_name", "الملك للطباعة"),
         ("printer_name", ""),
         ("bar_printer_name", ""),
         ("kitchen_printer_name", ""),
@@ -934,61 +933,6 @@ pub fn create_order(conn: &mut Connection, order: &NewOrder) -> DbResult<OrderRe
     })
 }
 
-/// Resolve an incoming order (product names/prices/destinations + totals + a
-/// display ticket number) WITHOUT persisting it or touching stock. Used for
-/// Captain orders, which are a kitchen ticket + a live push to the cashier's
-/// table; the authoritative order + stock deduction happens at cashier payment.
-pub fn preview_order(conn: &Connection, order: &NewOrder) -> DbResult<OrderResult> {
-    let tax_enabled = get_setting(conn, "tax_enabled")?
-        .map(|v| v == "true")
-        .unwrap_or(true);
-    let tax_rate: f64 = get_setting(conn, "tax_rate")?
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(14.0);
-    let order_number: i64 =
-        conn.query_row("SELECT COALESCE(MAX(order_number), 100) + 1 FROM orders", [], |r| r.get(0))?;
-
-    let mut items: Vec<StoredOrderItem> = Vec::new();
-    let mut subtotal = 0.0_f64;
-    for item in &order.items {
-        if item.quantity <= 0 {
-            continue;
-        }
-        let (name, price, destination): (String, f64, String) = conn.query_row(
-            "SELECT name, price, destination FROM products WHERE id = ?1",
-            [&item.product_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )?;
-        subtotal += price * item.quantity as f64;
-        items.push(StoredOrderItem {
-            product_id: item.product_id.clone(),
-            product_name: name,
-            quantity: item.quantity,
-            price,
-            destination,
-            notes: item.notes.clone(),
-        });
-    }
-
-    let tax = if tax_enabled { subtotal * tax_rate / 100.0 } else { 0.0 };
-    Ok(OrderResult {
-        id: uuid::Uuid::new_v4().to_string(),
-        order_number,
-        order_type: order.order_type.clone(),
-        table_id: order.table_id.clone(),
-        items,
-        subtotal,
-        tax,
-        total: subtotal + tax,
-        status: "pending".to_string(),
-        source: order.source.clone(),
-        created_at: Utc::now().to_rfc3339(),
-        payment_method: order.payment_method.clone(),
-        low_stock: Vec::new(),
-        updated_shift: None,
-    })
-}
-
 /// Decrement raw-material stock for `quantity` units of one product, logging
 /// each deduction as a `kind` movement and recording any material that crosses
 /// its low-stock threshold into `low_stock`. Stock may go negative so a
@@ -1072,72 +1016,6 @@ pub fn get_current_shift(conn: &Connection) -> DbResult<Option<serde_json::Value
     Ok(payload.and_then(|p| serde_json::from_str(&p).ok()))
 }
 
-/// Record a finalized Captain takeaway sale directly into the open shift's
-/// aggregate in SQLite, keeping the drawer, sales totals, kitchen/bar totals,
-/// and sold items 100% consistent even if the cashier UI was closed or reloading.
-pub fn record_shift_captain_takeaway(
-    conn: &Connection,
-    order: &OrderResult,
-    is_cash: bool,
-) -> DbResult<Option<serde_json::Value>> {
-    let current = match get_current_shift(conn)? {
-        Some(s) => s,
-        None => return Ok(None),
-    };
-
-    let mut shift = current;
-
-    let total = order.total;
-    let old_cap = shift.get("captainTakeaway").and_then(|v| v.as_f64()).unwrap_or(0.0);
-    let old_card = shift.get("totalSalesCard").and_then(|v| v.as_f64()).unwrap_or(0.0);
-    let old_cap_card = shift.get("captainTakeawayCard").and_then(|v| v.as_f64()).unwrap_or(0.0);
-    let old_kitchen = shift.get("kitchenSales").and_then(|v| v.as_f64()).unwrap_or(0.0);
-    let old_bar = shift.get("barSales").and_then(|v| v.as_f64()).unwrap_or(0.0);
-    let old_count = shift.get("salesCount").and_then(|v| v.as_i64()).unwrap_or(0);
-
-    let mut add_kitchen = 0.0;
-    let mut add_bar = 0.0;
-    let mut new_sold_items = Vec::new();
-
-    for it in &order.items {
-        let dest = if it.destination.trim().is_empty() { "kitchen" } else { &it.destination };
-        let line_total = it.price * it.quantity as f64;
-        if dest == "bar" {
-            add_bar += line_total;
-        } else {
-            add_kitchen += line_total;
-        }
-        new_sold_items.push(serde_json::json!({
-            "productId": it.product_id,
-            "productName": it.product_name,
-            "quantity": it.quantity,
-            "price": it.price,
-            "destination": dest,
-        }));
-    }
-
-    if is_cash {
-        shift["captainTakeaway"] = serde_json::json!(old_cap + total);
-    } else {
-        shift["totalSalesCard"] = serde_json::json!(old_card + total);
-        shift["captainTakeawayCard"] = serde_json::json!(old_cap_card + total);
-    }
-
-    shift["kitchenSales"] = serde_json::json!(old_kitchen + add_kitchen);
-    shift["barSales"] = serde_json::json!(old_bar + add_bar);
-    shift["salesCount"] = serde_json::json!(old_count + 1);
-
-    let mut existing_sold = shift.get("soldItems")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
-    existing_sold.extend(new_sold_items);
-    shift["soldItems"] = serde_json::json!(existing_sold);
-
-    save_shift(conn, &shift)?;
-    Ok(Some(shift))
-}
-
 /// All closed shifts, most recently closed first.
 pub fn get_shift_history(conn: &Connection) -> DbResult<Vec<serde_json::Value>> {
     let mut stmt =
@@ -1219,30 +1097,6 @@ pub fn set_pending(conn: &mut Connection, space_id: &str, items: &[StoredOrderIt
         )?;
     }
     tx.commit()?;
-    Ok(())
-}
-
-/// Append items to a space's ticket, summing quantities by product (used by the
-/// Captain app — additive only, it can never remove existing lines).
-pub fn add_pending(conn: &Connection, space_id: &str, items: &[OrderItemInput]) -> DbResult<()> {
-    for item in items {
-        if item.quantity <= 0 {
-            continue;
-        }
-        let (name, price, destination): (String, f64, String) = conn.query_row(
-            "SELECT name, price, destination FROM products WHERE id = ?1",
-            [&item.product_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )?;
-        conn.execute(
-            "INSERT INTO pending_items (space_id, product_id, product_name, price, quantity, notes, destination)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-             ON CONFLICT(space_id, product_id) DO UPDATE SET
-                quantity = pending_items.quantity + excluded.quantity,
-                notes = CASE WHEN excluded.notes != '' THEN excluded.notes ELSE pending_items.notes END",
-            params![space_id, item.product_id, name, price, item.quantity, item.notes, destination],
-        )?;
-    }
     Ok(())
 }
 

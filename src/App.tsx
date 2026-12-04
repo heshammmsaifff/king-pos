@@ -1,38 +1,27 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import * as api from "./lib/api";
-import { TableRoom } from "./lib/api";
 import { ShiftReportModal } from "./components/ShiftReportModal";
-import { TransferModal } from "./components/TransferModal";
 import { WelcomeModal } from "./components/WelcomeModal";
 import { InvoiceHistoryModal } from "./components/InvoiceHistoryModal";
 import { ExpensesListModal } from "./components/ExpensesListModal";
 import { WasteModal } from "./components/WasteModal";
 import { buildReceiptText, formatDateTime12 } from "./lib/receipt";
-import { playNotification } from "./lib/sound";
 import { smartPrint } from "./lib/receipt-printer";
-import { RoomCopyModal } from "./components/RoomCopyModal";
-import { CancelItemModal } from "./components/CancelItemModal";
 import { Header } from "./components/Header";
 import { Categories } from "./components/Categories";
 import { ProductGrid } from "./components/ProductGrid";
 import { Cart, CartItem } from "./components/Cart";
 import { PaymentModal } from "./components/PaymentModal";
-import { TableSelectModal } from "./components/TableSelectModal";
 import { PinModal } from "./components/PinModal";
 import { InventoryModal } from "./components/InventoryModal";
 import { AdminPage } from "./components/AdminPage";
 import { Product, Category } from "./data/products";
 import { Ingredient, UnitType } from "./data/inventory";
 import toast, { Toaster, ToastBar } from "react-hot-toast";
-import Swal from "sweetalert2";
 import "./App.css";
 
 type PendingAction =
-  | { type: "update_quantity"; productId: string; delta: number; reason?: string }
-  | { type: "remove_item"; productId: string; reason?: string }
-  | { type: "clear_cart"; reason?: string }
   | { type: "open_admin" };
 
 interface ShiftProductItem {
@@ -62,10 +51,7 @@ interface Shift {
   openingCash: number;
   totalSalesCash: number;
   totalSalesCard: number;
-  /** Captain takeaway sales (finalized on the server), tracked separately but
-   *  counted as cash in the expected drawer. */
   captainTakeaway?: number;
-  /** Captain takeaway electronic sales (visa/instapay/vodafone) finalized on the server. */
   captainTakeawayCard?: number;
   salesCount: number;
   actualCash?: number;
@@ -74,30 +60,6 @@ interface Shift {
   expenses?: ExpenseItem[];
   totalExpenses?: number;
   soldItems?: ShiftProductItem[];
-  kitchenSales?: number;
-  barSales?: number;
-}
-
-/** Compute kitchen and bar sales from a shift with fallbacks to soldItems */
-function getShiftKitchenBar(sh: Shift, allProducts?: Product[]): { kitchen: number; bar: number } {
-  let kitchen = sh.kitchenSales || 0;
-  let bar = sh.barSales || 0;
-
-  if (kitchen === 0 && bar === 0 && Array.isArray(sh.soldItems) && sh.soldItems.length > 0) {
-    let k = 0;
-    let b = 0;
-    sh.soldItems.forEach((it) => {
-      const dest =
-        it.destination ||
-        allProducts?.find((p) => p.id === it.productId)?.destination ||
-        "kitchen";
-      const total = (Number(it.price) || 0) * (Number(it.quantity) || 1);
-      if (dest === "bar") b += total;
-      else k += total;
-    });
-    return { kitchen: k, bar: b };
-  }
-  return { kitchen, bar };
 }
 
 /** Unified Toast component with quick 2.5s auto-dismiss & custom X close button */
@@ -190,8 +152,13 @@ function CashierLogin({ cashiers, onLogin }: { cashiers: any[], onLogin: (user: 
     <div className="login-container">
       <div className="login-card">
         <div className="login-header-group">
-          <h1 className="login-logo">nu</h1>
-          <p className="login-subtitle">نظام إدارة وبيع التذاكر والمبيعات</p>
+          <img
+            src="/king.png"
+            alt="الملك للطباعة"
+            style={{ height: "86px", width: "auto", objectFit: "contain", marginBottom: "8px" }}
+          />
+          <h1 className="login-logo">الملك للطباعة</h1>
+          <p className="login-subtitle">نظام نقاط البيع وإدارة المبيعات</p>
         </div>
         <form onSubmit={handleSubmit} className="login-form">
           <div className="login-input-group">
@@ -313,23 +280,18 @@ function OpenShiftView({
 
 function CloseShiftModal({
   shift,
-  products,
   onClose,
   onConfirm,
 }: {
   shift: Shift;
-  products?: Product[];
   onClose: () => void;
   onConfirm: (actualCash: number) => void;
 }) {
   const [actualCashInput, setActualCashInput] = useState<string>("");
   const totalExp = shift.totalExpenses || 0;
-  const cap = shift.captainTakeaway || 0;
-  const capCard = shift.captainTakeawayCard || 0;
-  const cashCombined = shift.totalSalesCash + cap;
+  const cashCombined = shift.totalSalesCash + (shift.captainTakeaway || 0);
   const expectedCash = shift.openingCash + cashCombined - totalExp;
-  const totalSales = shift.totalSalesCash + shift.totalSalesCard + cap;
-  const { kitchen: kitchenSales, bar: barSales } = getShiftKitchenBar(shift, products);
+  const totalSales = cashCombined + shift.totalSalesCard;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -368,38 +330,12 @@ function CloseShiftModal({
                 <span>{shift.openingCash.toFixed(2)} ج.م</span>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "var(--success-color)" }}>
-                <span>مبيعات نقدي (كاشير):</span>
-                <span>+{shift.totalSalesCash.toFixed(2)} ج.م</span>
+                <span>مبيعات نقدي (كاش):</span>
+                <span>+{cashCombined.toFixed(2)} ج.م</span>
               </div>
-              {cap > 0 && (
-                <>
-                  <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "#a855f7" }}>
-                    <span>تيك أواي الكابتن (نقدي):</span>
-                    <span>+{cap.toFixed(2)} ج.م</span>
-                  </div>
-                  <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", fontWeight: "bold" }}>
-                    <span>إجمالي الكاش (كاشير + كابتن):</span>
-                    <span>{cashCombined.toFixed(2)} ج.م</span>
-                  </div>
-                </>
-              )}
               <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "var(--accent-color)" }}>
                 <span>مبيعات بطاقة (فيزا / إلكتروني):</span>
                 <span>+{shift.totalSalesCard.toFixed(2)} ج.م</span>
-              </div>
-              {capCard > 0 && (
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "#a855f7", fontSize: "0.85rem", paddingRight: "8px" }}>
-                  <span>منها تيك أواي كابتن (إلكتروني):</span>
-                  <span>+{capCard.toFixed(2)} ج.م</span>
-                </div>
-              )}
-              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "#fb923c" }}>
-                <span>مبيعات المطبخ:</span>
-                <strong>+{kitchenSales.toFixed(2)} ج.م</strong>
-              </div>
-              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "#38bdf8" }}>
-                <span>مبيعات البار:</span>
-                <strong>+{barSales.toFixed(2)} ج.م</strong>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", fontWeight: "bold" }}>
                 <span>إجمالي المبيعات:</span>
@@ -446,20 +382,15 @@ function CloseShiftModal({
 
 function ShiftStatusModal({
   shift,
-  products,
   onClose,
 }: {
   shift: Shift;
-  products?: Product[];
   onClose: () => void;
 }) {
   const totalExp = shift.totalExpenses || 0;
-  const cap = shift.captainTakeaway || 0;
-  const capCard = shift.captainTakeawayCard || 0;
-  const cashCombined = shift.totalSalesCash + cap;
+  const cashCombined = shift.totalSalesCash + (shift.captainTakeaway || 0);
   const expectedCash = shift.openingCash + cashCombined - totalExp;
-  const totalSales = shift.totalSalesCash + shift.totalSalesCard + cap;
-  const { kitchen: kitchenSales, bar: barSales } = getShiftKitchenBar(shift, products);
+  const totalSales = cashCombined + shift.totalSalesCard;
 
   return (
     <div className="modal-overlay" style={{ zIndex: 999 }} onClick={onClose}>
@@ -492,38 +423,12 @@ function ShiftStatusModal({
               <span>{shift.openingCash.toFixed(2)} ج.م</span>
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "var(--success-color)" }}>
-              <span>مبيعات نقدي (كاشير):</span>
-              <span>+{shift.totalSalesCash.toFixed(2)} ج.م</span>
+              <span>مبيعات نقدي (كاش):</span>
+              <span>+{cashCombined.toFixed(2)} ج.م</span>
             </div>
-            {cap > 0 && (
-              <>
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "#a855f7" }}>
-                  <span>تيك أواي الكابتن (نقدي):</span>
-                  <span>+{cap.toFixed(2)} ج.م</span>
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", fontWeight: "bold" }}>
-                  <span>إجمالي الكاش (كاشير + كابتن):</span>
-                  <span>{cashCombined.toFixed(2)} ج.م</span>
-                </div>
-              </>
-            )}
             <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "#38bdf8" }}>
               <span>مبيعات بطاقة (فيزا / إلكتروني):</span>
               <span>+{shift.totalSalesCard.toFixed(2)} ج.م</span>
-            </div>
-            {capCard > 0 && (
-              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "#a855f7", fontSize: "0.85rem", paddingRight: "8px" }}>
-                <span>منها تيك أواي كابتن (إلكتروني):</span>
-                <span>+{capCard.toFixed(2)} ج.م</span>
-              </div>
-            )}
-            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "#fb923c" }}>
-              <span>مبيعات المطبخ:</span>
-              <strong>{kitchenSales.toFixed(2)} ج.م</strong>
-            </div>
-            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", color: "#38bdf8" }}>
-              <span>مبيعات البار:</span>
-              <strong>{barSales.toFixed(2)} ج.م</strong>
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", fontWeight: "bold" }}>
               <span>إجمالي المبيعات:</span>
@@ -552,20 +457,17 @@ function ShiftStatusModal({
 function CancelOrderModal({
   onClose,
   onConfirm,
-  tableName,
   itemsCount,
 }: {
   onClose: () => void;
   onConfirm: (reason: string) => void;
-  tableName?: string;
   itemsCount: number;
 }) {
   const [reason, setReason] = useState("");
   const presets = [
     "طلب العميل الإلغاء",
     "تسجيل بالخطأ",
-    "تأخر تحضير الطلب",
-    "تغيير الطاولة",
+    "تعديل الطلب",
     "مغادرة العميل",
   ];
 
@@ -585,14 +487,14 @@ function CancelOrderModal({
         <div className="modal-header" style={{ backgroundColor: "var(--bg-tertiary)" }}>
           <h3 className="modal-title" style={{ color: "var(--danger-color)", display: "flex", alignItems: "center", gap: "8px" }}>
             <span>⚠️</span>
-            <span>إلغاء الطلب {tableName ? `(${tableName})` : ""}</span>
+            <span>إلغاء الطلب</span>
           </h3>
           <button className="modal-close" onClick={onClose}>×</button>
         </div>
         <form onSubmit={handleSubmit}>
           <div className="modal-body" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
             <div style={{ backgroundColor: "rgba(239, 68, 68, 0.1)", border: "1px solid rgba(239, 68, 68, 0.25)", borderRadius: "8px", padding: "10px 12px", fontSize: "0.85rem", color: "#fca5a5" }}>
-              سيتم تفريغ الفاتورة ({itemsCount} صنف) وإرسال <strong>بون إلغاء رسمي</strong> للمطبخ والبار وتسجيل العملية في سجل المحذوفات.
+              سيتم تفريغ الفاتورة ({itemsCount} صنف) وتسجيل العملية في سجل الإلغاءات.
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
@@ -666,182 +568,6 @@ function CancelOrderModal({
   );
 }
 
-function UnconfirmedOrderModal({
-  tableName,
-  unconfirmedItems,
-  hasReductions,
-  onDiscard,
-  onSaveAndSend,
-  onClose,
-}: {
-  tableName: string;
-  unconfirmedItems: { name: string; quantity: number; price: number; destination: string }[];
-  hasReductions: boolean;
-  onDiscard: () => void;
-  onSaveAndSend: () => void;
-  onClose: () => void;
-}) {
-  return (
-    <div className="modal-overlay" style={{ zIndex: 10000, backgroundColor: "rgba(0,0,0,0.7)" }} onClick={onClose}>
-      <div
-        className="modal-content"
-        style={{
-          maxWidth: "480px",
-          width: "95%",
-          backgroundColor: "var(--bg-secondary)",
-          borderRadius: "var(--radius-lg)",
-          boxShadow: "0 20px 25px -5px rgba(0,0,0,0.5)",
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="modal-header" style={{ backgroundColor: "var(--bg-tertiary)" }}>
-          <h3 className="modal-title" style={{ fontSize: "1.05rem", display: "flex", alignItems: "center", gap: "8px" }}>
-            <span>⚠️</span>
-            <span>تنبيه: أصناف غير مؤكدة ({tableName})</span>
-          </h3>
-          <button className="modal-close" onClick={onClose} title="تراجع ومتابعة الطلب">×</button>
-        </div>
-
-        <div className="modal-body" style={{ padding: "18px", display: "flex", flexDirection: "column", gap: "14px" }}>
-          <div
-            style={{
-              backgroundColor: "rgba(245, 158, 11, 0.12)",
-              border: "1px solid rgba(245, 158, 11, 0.3)",
-              borderRadius: "var(--radius-md)",
-              padding: "12px 14px",
-              fontSize: "0.88rem",
-              color: "#f59e0b",
-              lineHeight: 1.5,
-            }}
-          >
-            توجد أصناف مضافة أو تعديلات على طلب <strong>{tableName}</strong> لم يتم تأكيدها أو إرسالها للتحضير بعد.
-            يرجى تحديد الإجراء المطلوب:
-          </div>
-
-          {unconfirmedItems.length > 0 && (
-            <div>
-              <div style={{ fontSize: "0.82rem", fontWeight: "bold", color: "var(--text-secondary)", marginBottom: "8px" }}>
-                الأصناف الجديدة التي لم يتم تأكيدها:
-              </div>
-              <div
-                style={{
-                  backgroundColor: "var(--bg-primary)",
-                  borderRadius: "var(--radius-md)",
-                  border: "1px solid var(--border-color)",
-                  padding: "8px 12px",
-                  maxHeight: "180px",
-                  overflowY: "auto",
-                }}
-              >
-                {unconfirmedItems.map((it, idx) => (
-                  <div
-                    key={idx}
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      padding: "6px 0",
-                      borderBottom: idx < unconfirmedItems.length - 1 ? "1px dashed var(--border-color)" : "none",
-                      fontSize: "0.85rem",
-                    }}
-                  >
-                    <span>
-                      <strong>{it.name}</strong> × {it.quantity}
-                    </span>
-                    <span
-                      style={{
-                        fontSize: "0.75rem",
-                        padding: "2px 8px",
-                        borderRadius: "10px",
-                        backgroundColor: it.destination === "bar" ? "rgba(56, 189, 248, 0.15)" : "rgba(249, 115, 22, 0.15)",
-                        color: it.destination === "bar" ? "#38bdf8" : "#f97316",
-                        fontWeight: "bold",
-                      }}
-                    >
-                      {it.destination === "bar" ? "البار" : "المطبخ"}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {hasReductions && (
-            <div style={{ fontSize: "0.8rem", color: "var(--danger-color)" }}>
-              • تم حذف أو تقليل بعض الأصناف المسجلة سابقاً على الطاولة.
-            </div>
-          )}
-        </div>
-
-        <div
-          className="modal-footer"
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            gap: "10px",
-            padding: "14px 18px",
-            backgroundColor: "var(--bg-tertiary)",
-            flexWrap: "wrap",
-          }}
-        >
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={onClose}
-            style={{ padding: "8px 14px", fontSize: "0.85rem" }}
-          >
-            تراجع ومتابعة التعديل
-          </button>
-          <div style={{ display: "flex", gap: "10px" }}>
-            <button
-              type="button"
-              className="btn-danger"
-              onClick={onDiscard}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "6px",
-                backgroundColor: "#dc2626",
-                color: "white",
-                padding: "8px 16px",
-                fontSize: "0.85rem",
-                borderRadius: "var(--radius-md)",
-                border: "none",
-                fontWeight: "bold",
-                cursor: "pointer",
-              }}
-            >
-              <span>✕</span>
-              <span>إلغاء وعدم حفظ</span>
-            </button>
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={onSaveAndSend}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "6px",
-                backgroundColor: "#16a34a",
-                color: "white",
-                padding: "8px 18px",
-                fontSize: "0.85rem",
-                borderRadius: "var(--radius-md)",
-                border: "none",
-                fontWeight: "bold",
-                cursor: "pointer",
-              }}
-            >
-              <span>✓</span>
-              <span>حفظ المنتجات وإرسالها</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function ExpenseModal({
   onClose,
   onConfirm,
@@ -896,7 +622,7 @@ function ExpenseModal({
                 className="login-input"
                 value={reasonInput}
                 onChange={(e) => setReasonInput(e.target.value)}
-                placeholder="مثال: شراء ثلج، مستلزمات..."
+                placeholder="مثال: شراء أحبار، مستلزمات طباعة، صيانة..."
                 required
               />
             </div>
@@ -915,102 +641,31 @@ function ExpenseModal({
   );
 }
 
-// Merge incoming cart lines into an existing list, summing quantities by product.
-function mergeCartLists(base: CartItem[], incoming: CartItem[]): CartItem[] {
-  const out = base.map((i) => ({ ...i }));
-  incoming.forEach((inItem) => {
-    const idx = out.findIndex((e) => e.product.id === inItem.product.id);
-    if (idx > -1) {
-      out[idx] = { ...out[idx], quantity: out[idx].quantity + inItem.quantity };
-    } else {
-      out.push({ ...inItem });
-    }
-  });
-  return out;
-}
-
-// CartItem[] → the flat shape the SQLite pending_items store expects.
-function cartToPending(items: CartItem[]) {
-  return items.map((it) => ({
-    product_id: it.product.id,
-    product_name: it.product.name,
-    quantity: it.quantity,
-    price: it.product.price,
-    destination: (it.product.destination as string) || "kitchen",
-    notes: it.notes || "",
-  }));
-}
-
-// Flat pending rows (from SQLite) → the per-space cart map the UI uses.
-function buildTableOrders(rows: any[], products: Product[]): Record<string, CartItem[]> {
-  const map: Record<string, CartItem[]> = {};
-  rows.forEach((r) => {
-    const local = products.find((p) => p.id === r.product_id);
-    const product: Product =
-      local || {
-        id: r.product_id,
-        name: r.product_name,
-        price: r.price,
-        category: "",
-        icon: "",
-        color: "#888888",
-        recipe: [],
-        destination: (r.destination as "bar" | "kitchen") || "kitchen",
-      };
-    (map[r.space_id] = map[r.space_id] || []).push({
-      product,
-      quantity: r.quantity,
-      notes: r.notes || "",
-    });
-  });
-  return map;
-}
-
 function App() {
   // POS States
-  const [tableOrders, setTableOrders] = useState<Record<string, CartItem[]>>({});
-  const [savedItems, setSavedItems] = useState<CartItem[]>([]);
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [inventory, setInventory] = useState<Ingredient[]>([]);
-  
+
   // Dynamic Catalog States
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
-  const [rooms, setRooms] = useState<TableRoom[]>([]);
-  const [spaces, setSpaces] = useState<TableRoom[]>([]); // all tables + rooms
-  const [nowMs, setNowMs] = useState<number>(Date.now()); // ticks every second for live timers
 
   const [activeCategory, setActiveCategory] = useState<string>("all");
   const [searchTerm, setSearchTerm] = useState<string>("");
-  const [orderType, setOrderType] = useState<"dine_in" | "takeaway">("takeaway");
-  const [currentTable, setCurrentTable] = useState<string | null>(null);
   const [orderNote, setOrderNote] = useState<string>(""); // general note for the current order
-  
+
   // Modal states
   const [showPaymentModal, setShowPaymentModal] = useState<boolean>(false);
-  const [showTableSelectModal, setShowTableSelectModal] = useState<boolean>(false);
-  const [showTransferModal, setShowTransferModal] = useState<boolean>(false);
   const [showInventoryModal, setShowInventoryModal] = useState<boolean>(false);
   const [showCancelOrderModal, setShowCancelOrderModal] = useState<boolean>(false);
-  const [showUnconfirmedModal, setShowUnconfirmedModal] = useState<boolean>(false);
-  const [pendingTargetTableId, setPendingTargetTableId] = useState<string | null>(null);
-  const [showRoomCopyModal, setShowRoomCopyModal] = useState<boolean>(false);
-  const [cancelItemTarget, setCancelItemTarget] = useState<{
-    productId: string;
-    productName: string;
-    quantity: number;
-    delta?: number;
-  } | null>(null);
-  
+
   // Dynamic system configurations state
   const [taxEnabled, setTaxEnabled] = useState<boolean>(true);
   const [taxRate, setTaxRate] = useState<number>(14);
   const [supervisorPin, setSupervisorPin] = useState<string>("1234");
   const [pinProtectionEnabled, setPinProtectionEnabled] = useState<boolean>(true);
-  const [restaurantName, setRestaurantName] = useState<string>("nu");
+  const [restaurantName, setRestaurantName] = useState<string>("الملك للطباعة");
   const [printerName, setPrinterName] = useState<string>("");
-  const [barPrinterName, setBarPrinterName] = useState<string>("");
-  const [kitchenPrinterName, setKitchenPrinterName] = useState<string>("");
   const [showExpenseModal, setShowExpenseModal] = useState<boolean>(false);
   
   // Cashier and Views states
@@ -1061,8 +716,6 @@ function App() {
       const menu = await api.loadMenu();
       setCategories(menu.categories);
       setProducts(menu.products);
-      setRooms(menu.rooms);
-      setSpaces(menu.spaces);
       setInventory(await api.getRawMaterials());
 
       const settings = await api.getSettings();
@@ -1072,60 +725,13 @@ function App() {
       setPinProtectionEnabled(settings.pinProtectionEnabled);
       setRestaurantName(settings.restaurantName);
       setPrinterName(settings.printerName);
-      setBarPrinterName(settings.barPrinterName);
-      setKitchenPrinterName(settings.kitchenPrinterName);
 
       setCashiers(await api.getCashiers());
-      await reloadTableOrders(menu.products);
     } catch (e) {
       console.error("Error loading data from SQLite backend:", e);
       toast.error("تعذّر تحميل البيانات من قاعدة البيانات المحلية.");
     }
   };
-
-  // Rebuild the per-space open-ticket map from SQLite (source of truth).
-  const reloadTableOrders = async (prods?: Product[]): Promise<Record<string, CartItem[]>> => {
-    try {
-      const rows = await api.getAllPending();
-      const map = buildTableOrders(rows, prods || productsRef.current);
-      setTableOrders(map);
-      return map;
-    } catch (e) {
-      console.error("Error loading pending tickets:", e);
-      return {};
-    }
-  };
-
-  // Persist the open-ticket map to SQLite whenever it changes (so captain and
-  // cashier share one source of truth that survives the UI closing).
-  const prevSpacesRef = useRef<string[]>([]);
-  useEffect(() => {
-    const cur = Object.keys(tableOrders);
-    const prev = prevSpacesRef.current;
-    prev
-      .filter((id) => !cur.includes(id))
-      .forEach((id) => api.clearPending(id).catch((e) => console.error(e)));
-    cur.forEach((id) =>
-      api.setPending(id, cartToPending(tableOrders[id])).catch((e) => console.error(e))
-    );
-    prevSpacesRef.current = cur;
-  }, [tableOrders]);
-
-  const refreshRooms = async () => {
-    try {
-      const menu = await api.loadMenu();
-      setRooms(menu.rooms);
-      setSpaces(menu.spaces);
-    } catch (e) {
-      console.error("Error refreshing rooms:", e);
-    }
-  };
-
-  // Live 1-second ticker so room timers/charges update on screen.
-  useEffect(() => {
-    const t = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
 
   const refreshInventory = async () => {
     try {
@@ -1157,164 +763,6 @@ function App() {
       .catch((e) => console.error("Error loading current shift:", e));
   }, []);
 
-  // Latest values for use inside the stable event listeners below.
-  const productsRef = useRef<Product[]>([]);
-  useEffect(() => {
-    productsRef.current = products;
-  }, [products]);
-  const currentTableRef = useRef<string | null>(null);
-  useEffect(() => {
-    currentTableRef.current = currentTable;
-  }, [currentTable]);
-  const spacesRef = useRef<TableRoom[]>([]);
-  useEffect(() => {
-    spacesRef.current = spaces;
-  }, [spaces]);
-  // Latest handleSelectTable, callable from long-lived event listeners without
-  // capturing a stale closure (used by the persistent "request check" toast).
-  const handleSelectTableRef = useRef<(id: string) => void>(() => {});
-  // Latest open shift, for event listeners (captain takeaway → drawer).
-  const currentShiftRef = useRef<Shift | null>(null);
-  useEffect(() => {
-    currentShiftRef.current = currentShift;
-  }, [currentShift]);
-
-  // Live feed: react to events pushed by the LAN server (Captain app).
-  useEffect(() => {
-    let cancelled = false;
-    const subs: Array<() => void> = [];
-    // Unsubscribe even if the async listen() resolves after cleanup — guards
-    // against StrictMode's double-mount registering duplicate listeners.
-    const track = (p: Promise<() => void>) => {
-      p.then((un) => {
-        if (cancelled) un();
-        else subs.push(un);
-      });
-    };
-
-    track(
-      listen<any>("captain-order", (event) => {
-        const o = event.payload;
-        const tableId: string | null = o.table_id ?? null;
-        const spaceName = tableId
-          ? spacesRef.current.find((s) => s.id === tableId)?.name || tableId
-          : null;
-        playNotification(false);
-        // A captain takeaway (no table) is finalized + printed server-side.
-        // The server atomically records it into the open shift in SQLite and
-        // sends back the updated shift aggregate.
-        if (!tableId) {
-          toast.success(`تم تسجيل وطباعة تيك أواي من الكابتن (${api.paymentMethodLabel(o.payment_method)}) — #${o.order_number}`, { duration: 6000 });
-          if (o.updated_shift) {
-            currentShiftRef.current = o.updated_shift;
-            setCurrentShift(o.updated_shift);
-          } else {
-            // Fallback: sync directly from SQLite
-            api.getCurrentShift<Shift>().then((fresh) => {
-              if (fresh) {
-                currentShiftRef.current = fresh;
-                setCurrentShift(fresh);
-              }
-            }).catch((e) => console.error("Error refreshing shift after captain takeaway:", e));
-          }
-          return;
-        }
-        toast.success(`طلب جديد من الكابتن (طاولة ${spaceName}) — #${o.order_number}`, { duration: 6000 });
-
-        if (!Array.isArray(o.items)) return;
-
-        // Reconstruct cart lines from the pushed items (use the local product
-        // when known, otherwise a minimal stand-in).
-        const incoming: CartItem[] = o.items.map((it: any) => {
-          const local = productsRef.current.find((p) => p.id === it.product_id);
-          const product: Product =
-            local || {
-              id: it.product_id,
-              name: it.product_name || "صنف",
-              price: it.price || 0,
-              category: "",
-              icon: "",
-              color: "#888888",
-              recipe: [],
-              destination: (it.destination as "bar" | "kitchen") || "kitchen",
-            };
-          return { product, quantity: it.quantity || 1, notes: it.notes || "" };
-        });
-
-        // Merge into the table's stored order (marks it occupied). The
-        // tableOrders→SQLite effect persists it; the server already appended the
-        // same items to the ticket, so this stays consistent.
-        setTableOrders((prev) => ({
-          ...prev,
-          [tableId]: mergeCartLists(prev[tableId] || [], incoming),
-        }));
-
-        // If the cashier has this exact table open, reflect it live in the cart.
-        if (currentTableRef.current === tableId) {
-          setCartItems((prev) => mergeCartLists(prev, incoming));
-          setSavedItems((prev) => mergeCartLists(prev, incoming));
-        }
-      })
-    );
-
-    track(
-      listen<any>("request-check", (event) => {
-        const p = event.payload;
-        const spaceId = p.table_id as string;
-        const spaceName = p.table_name || p.table_id;
-        playNotification(true);
-        // Persistent toast (never auto-dismisses): the cashier either closes it
-        // with the ✕, or clicks it to open that table/room and print the check.
-        toast(
-          (t) => (
-            <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-              <span
-                style={{ fontWeight: "bold", cursor: "pointer" }}
-                onClick={() => {
-                  setCurrentView("pos");
-                  handleSelectTableRef.current(spaceId);
-                  toast.dismiss(t.id);
-                }}
-              >
-                🔔 {spaceName} طلب الشيك! (اضغط لفتح الطاولة)
-              </span>
-              <button
-                onClick={() => toast.dismiss(t.id)}
-                style={{ background: "none", border: "none", color: "var(--danger-color)", fontWeight: "bold", fontSize: "1.1rem", cursor: "pointer", lineHeight: 1 }}
-                title="إغلاق"
-              >
-                ✕
-              </button>
-            </div>
-          ),
-          { duration: Infinity, icon: "🧾" }
-        );
-      })
-    );
-
-    track(listen<any>("room-updated", () => refreshRooms()));
-
-    // A captain merge/move/split changed the tickets — reload and refresh the
-    // open cart if it was one of the affected spaces.
-    track(
-      listen<any>("pending-updated", async (event) => {
-        const p = event.payload || {};
-        const map = await reloadTableOrders();
-        const openId = currentTableRef.current;
-        if (openId && (openId === p.from || openId === p.to)) {
-          const items = (map[openId] || []).map((i: CartItem) => ({ ...i }));
-          setCartItems(items);
-          setSavedItems(items.map((i) => ({ ...i })));
-        }
-      })
-    );
-
-    return () => {
-      cancelled = true;
-      subs.forEach((un) => un());
-    };
-  }, []);
-
   // Save settings handler
   const handleSaveSettings = async (settings: api.AppSettings) => {
     setTaxEnabled(settings.taxEnabled);
@@ -1323,8 +771,6 @@ function App() {
     setPinProtectionEnabled(settings.pinProtectionEnabled);
     setRestaurantName(settings.restaurantName);
     setPrinterName(settings.printerName);
-    setBarPrinterName(settings.barPrinterName);
-    setKitchenPrinterName(settings.kitchenPrinterName);
     try {
       await api.saveSettings(settings);
       toast.success("تم حفظ الإعدادات العامة بنجاح!");
@@ -1434,15 +880,11 @@ function App() {
       openingCash: openingCash,
       totalSalesCash: 0,
       totalSalesCard: 0,
-      captainTakeaway: 0,
-      captainTakeawayCard: 0,
       salesCount: 0,
       status: "open",
       expenses: [],
       totalExpenses: 0,
       soldItems: [],
-      kitchenSales: 0,
-      barSales: 0,
     };
 
     setCurrentShift(newShift);
@@ -1557,8 +999,7 @@ function App() {
     });
 
     const totalExp = currentShift.totalExpenses || 0;
-    const cap = currentShift.captainTakeaway || 0;
-    const cashCombined = currentShift.totalSalesCash + cap;
+    const cashCombined = currentShift.totalSalesCash + (currentShift.captainTakeaway || 0);
     const expectedCash = currentShift.openingCash + cashCombined - totalExp;
     const difference = actualCash - expectedCash;
 
@@ -1578,10 +1019,8 @@ function App() {
       toast.error("تعذّر حفظ الوردية المغلقة في قاعدة البيانات.");
     });
 
-    const capCard = closedShift.captainTakeawayCard || 0;
-    const salesTotal = closedShift.totalSalesCash + closedShift.totalSalesCard + cap;
+    const salesTotal = cashCombined + closedShift.totalSalesCard;
     const diffText = closedShift.difference === 0 ? "متطابق" : closedShift.difference! < 0 ? `عجز (${closedShift.difference} ج.م)` : `زيادة (+${closedShift.difference} ج.م)`;
-    const { kitchen: closedKitchenSales, bar: closedBarSales } = getShiftKitchenBar(closedShift, productsRef.current);
 
     let printText = `
 ==========================================
@@ -1594,10 +1033,8 @@ function App() {
 تاريخ القفل: ${closedShift.closedAt}
 ------------------------------------------
 مبلغ فتح الدرج  : ${closedShift.openingCash.toFixed(2)} ج.م
-مبيعات كاش (كاشير): ${closedShift.totalSalesCash.toFixed(2)} ج.م
-${cap > 0 ? `تيك أواي كابتن (نقدي): ${cap.toFixed(2)} ج.م\nإجمالي الكاش       : ${cashCombined.toFixed(2)} ج.م\n` : ""}مبيعات فيزا/إلكتروني: ${closedShift.totalSalesCard.toFixed(2)} ج.م
-${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.م\n` : ""}مبيعات المطبخ    : ${closedKitchenSales.toFixed(2)} ج.م
-مبيعات البار     : ${closedBarSales.toFixed(2)} ج.م
+مبيعات كاش      : ${cashCombined.toFixed(2)} ج.م
+مبيعات إلكتروني : ${closedShift.totalSalesCard.toFixed(2)} ج.م
 مجموع المبيعات  : ${salesTotal.toFixed(2)} ج.م
 عدد الفواتير    : ${closedShift.salesCount}
 إجمالي المصروفات: ${totalExp.toFixed(2)} - ج.م
@@ -1690,7 +1127,7 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
     try {
       await api.changeMaterialUnit(ingredientId, unitType, unitLabel, factor);
       await Promise.all([refreshInventory(), refreshCatalog()]);
-      toast.success("تم تغيير الوحدة وتحويل الرصيد والوصفات.");
+      toast.success("تم تغيير الوحدة وتحويل الرصيد وتكلفة المنتجات.");
     } catch (e) {
       console.error(e);
       toast.error("تعذّر تغيير الوحدة.");
@@ -1782,88 +1219,17 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
     } catch (e) {
       console.error(e);
       // The backend refuses to delete a material still used in a product recipe.
-      toast.error("لا يمكن حذف خامة مستخدمة في منتجات. عدّل وصفات المنتجات أولاً.");
-    }
-  };
-
-  // Dynamic Tables Management Actions
-  // Add a table with a display name/number.
-  const handleAddTableNamed = async (name: string) => {
-    try {
-      await api.addTableNamed(name);
-      await refreshCatalog();
-      toast.success("تم إضافة الطاولة.");
-    } catch (e) {
-      console.error(e);
-      toast.error("تعذّر إضافة الطاولة.");
-    }
-  };
-
-  // Add a PlayStation room with a name + hourly rate.
-  const handleAddRoom = async (name: string, hourlyRate: number) => {
-    try {
-      await api.addRoomNamed(name, hourlyRate);
-      await refreshCatalog();
-      toast.success("تم إضافة الغرفة.");
-    } catch (e) {
-      console.error(e);
-      toast.error("تعذّر إضافة الغرفة.");
-    }
-  };
-
-  // Edit an existing space's name / hourly rate.
-  const handleUpdateSpace = async (space: TableRoom) => {
-    try {
-      await api.updateSpace(space);
-      await refreshCatalog();
-      toast.success("تم حفظ التعديلات.");
-    } catch (e) {
-      console.error(e);
-      toast.error("تعذّر حفظ التعديلات.");
-    }
-  };
-
-  // Persist a new display order for tables/rooms, then reload the catalog.
-  const handleReorderSpaces = async (ids: string[]) => {
-    try {
-      await api.reorderTables(ids);
-      await refreshCatalog();
-    } catch (e) {
-      console.error(e);
-      toast.error("تعذّر إعادة ترتيب الطاولات.");
-    }
-  };
-
-  const handleDeleteTable = async (tableId: string) => {
-    try {
-      await api.deleteTable(tableId);
-      await refreshCatalog();
-    } catch (e) {
-      console.error(e);
-      toast.error("تعذّر حذف الطاولة.");
-    }
-
-    // Clean up working cart on this table if active
-    if (tableOrders[tableId]) {
-      const updatedTableOrders = { ...tableOrders };
-      delete updatedTableOrders[tableId];
-      setTableOrders(updatedTableOrders);
-      localStorage.setItem("table_orders", JSON.stringify(updatedTableOrders));
-    }
-
-    if (currentTable === tableId) {
-      setCurrentTable(null);
-      setCartItems([]);
+      toast.error("لا يمكن حذف خامة مستخدمة في منتجات. عدّل خامات المنتجات أولاً.");
     }
   };
 
   // Persist a completed sale to SQLite. The Rust backend records the order and
   // decrements raw-material stock via the BOM, returning any low-stock warnings.
-  const recordSaleOrder = async (items: CartItem[], method: api.PaymentMethod, roomCharge: number, discountPercent: number = 0) => {
+  const recordSaleOrder = async (items: CartItem[], method: api.PaymentMethod, discountPercent: number = 0) => {
     try {
       const result = await api.createOrder({
-        order_type: currentTable ? "dine_in" : "takeaway",
-        table_id: currentTable,
+        order_type: "takeaway",
+        table_id: null,
         items: items.map((it) => ({
           product_id: it.product.id,
           quantity: it.quantity,
@@ -1873,7 +1239,7 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
         cashier: currentCashier?.name || null,
         source: "cashier",
         paid: true,
-        room_charge: roomCharge,
+        room_charge: 0,
         discount_percent: discountPercent,
         shift_id: currentShift?.id ?? null,
       });
@@ -1892,297 +1258,6 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
     }
   };
 
-  // PlayStation room session handlers
-  // Pause a running PS-room session
-  const handlePauseRoom = async (id: string) => {
-    try {
-      await api.pauseRoom(id);
-      await refreshRooms();
-      toast.success("تم إيقاف وقت الغرفة مؤقتاً ⏸️");
-    } catch (e) {
-      console.error("Error pausing room:", e);
-      toast.error("تعذّر إيقاف وقت الغرفة مؤقتاً.");
-    }
-  };
-
-  // Resume a paused PS-room session
-  const handleResumeRoom = async (id: string) => {
-    try {
-      await api.startRoom(id);
-      await refreshRooms();
-      toast.success("تم استئناف وقت الغرفة ▶️");
-    } catch (e) {
-      console.error("Error resuming room:", e);
-      toast.error("تعذّر استئناف وقت الغرفة.");
-    }
-  };
-
-  // Start a PS-room session (or resume if already paused).
-  const handleStartRoom = async (id: string) => {
-    const room = spaces.find((s) => s.id === id);
-    const isPaused = !room?.start_time && (room?.accumulated_seconds || 0) > 0;
-    if (isPaused) {
-      return handleResumeRoom(id);
-    }
-    const result = await Swal.fire({
-      title: "بدء وقت الغرفة؟",
-      html: `سيبدأ احتساب الوقت الآن لـ <strong>${room?.name || "الغرفة"}</strong>${
-        room?.hourly_rate ? ` بسعر <strong>${room.hourly_rate} ج.م/ساعة</strong>` : ""
-      }.`,
-      icon: "question",
-      showCancelButton: true,
-      confirmButtonColor: "#7e22ce",
-      cancelButtonColor: "#6b7280",
-      confirmButtonText: "نعم، ابدأ الوقت",
-      cancelButtonText: "إلغاء",
-    });
-    if (!result.isConfirmed) return;
-    try {
-      await api.startRoom(id);
-      await refreshRooms();
-      toast.success("تم بدء جلسة البلايستيشن.");
-    } catch (e) {
-      console.error(e);
-      toast.error("تعذّر بدء الجلسة.");
-    }
-  };
-
-  // Cancel a room's timer completely with a confirmation warning
-  const handleCancelRoomTime = async (roomId: string) => {
-    const room = spaces.find((s) => s.id === roomId);
-    const result = await Swal.fire({
-      title: "تحذير: إلغاء وقت الغرفة تماماً؟",
-      html: `هل أنت متأكد من رغبتك في إلغاء وتصفير وقت <strong>${room?.name || "الغرفة"}</strong> تماماً؟<br/><span style="color: #ef4444; font-size: 0.9rem;">سيتم تصفير العداد إلى 0 وإلغاء حساب وقت اللعب نهائياً دون تسجيل أي مبيعات.</span>`,
-      icon: "warning",
-      showCancelButton: true,
-      confirmButtonColor: "#ef4444",
-      cancelButtonColor: "#6b7280",
-      confirmButtonText: "نعم، إلغاء الوقت نهائياً",
-      cancelButtonText: "تراجع",
-    });
-    if (!result.isConfirmed) return;
-    try {
-      await api.stopRoom(roomId);
-      await refreshRooms();
-      logDeletion(
-        room?.name || "غرفة",
-        "إلغاء وقت غرفة",
-        room?.name || "غرفة",
-        "تم تصفير وإلغاء وقت الجلسة بالكامل بطلب من الكاشير"
-      );
-      toast.success("تم إلغاء وتصفير وقت الغرفة بنجاح.");
-    } catch (e) {
-      console.error("Error cancelling room time:", e);
-      toast.error("تعذّر إلغاء وقت الغرفة.");
-    }
-  };
-
-  // Merge / move / split: move item quantities and/or room session time
-  // from one space to another via SQLite, then reconcile in-memory map and cart.
-  const handleTransfer = async (
-    fromId: string,
-    toId: string,
-    moves: { product_id: string; quantity: number }[],
-    transferRoomTime: boolean = false
-  ) => {
-    if (fromId === toId) return;
-    if (moves.length === 0 && !transferRoomTime) return;
-    try {
-      if (moves.length > 0) {
-        await api.transferPending(fromId, toId, moves);
-      }
-      if (transferRoomTime) {
-        await api.transferRoomSession(fromId, toId);
-        await refreshRooms();
-      }
-      const map = await reloadTableOrders();
-      const openId = currentTableRef.current;
-      if (openId === fromId || openId === toId) {
-        const items = (map[openId] || []).map((i) => ({ ...i }));
-        setCartItems(items.map((i) => ({ ...i })));
-        setSavedItems(items.map((i) => ({ ...i })));
-        if (items.length === 0 && (!transferRoomTime || openId === fromId)) {
-          setCurrentTable(null);
-          setOrderType("takeaway");
-        }
-      }
-      setShowTransferModal(false);
-      toast.success("تمت عملية النقل والدمج بنجاح.");
-    } catch (e) {
-      console.error(e);
-      toast.error("تعذّرت عملية النقل.");
-    }
-  };
-
-  // Sync current cartItems to tableOrders when cart items change
-  const updateCartAndSyncTable = (newItems: CartItem[]) => {
-    setCartItems(newItems);
-    if (currentTable) {
-      const updatedTableOrders = { ...tableOrders, [currentTable]: newItems };
-      if (newItems.length === 0) {
-        delete updatedTableOrders[currentTable];
-      }
-      setTableOrders(updatedTableOrders);
-      localStorage.setItem("table_orders", JSON.stringify(updatedTableOrders));
-    }
-  };
-
-  // Inspect if current table has unconfirmed changes
-  const getUnconfirmedOrderDetails = () => {
-    const unconfirmedItems: { name: string; quantity: number; price: number; destination: string }[] = [];
-    cartItems.forEach((item) => {
-      const saved = savedItems.find((si) => si.product.id === item.product.id);
-      const savedQty = saved ? saved.quantity : 0;
-      const addedQty = item.quantity - savedQty;
-      if (addedQty > 0) {
-        unconfirmedItems.push({
-          name: item.product.name,
-          quantity: addedQty,
-          price: item.product.price,
-          destination: item.product.destination || "kitchen",
-        });
-      }
-    });
-
-    const hasReductions = savedItems.some((savedItem) => {
-      const current = cartItems.find((ci) => ci.product.id === savedItem.product.id);
-      const currentQty = current ? current.quantity : 0;
-      return savedItem.quantity > currentQty;
-    });
-
-    return {
-      unconfirmedItems,
-      hasReductions,
-      hasChanges: unconfirmedItems.length > 0 || hasReductions,
-    };
-  };
-
-  // Directly select and load a table into state
-  const doSelectTable = (tableId: string, ordersMap?: Record<string, CartItem[]>) => {
-    if (typeof tableId !== "string" || !tableId.trim()) {
-      console.warn("doSelectTable received invalid tableId:", tableId);
-      return;
-    }
-    const cleanId = tableId.trim();
-    setCurrentTable(cleanId);
-    setOrderType("dine_in");
-    setOrderNote("");
-
-    const map = ordersMap || tableOrders;
-    const targetOrder = map[cleanId] || [];
-    setCartItems(targetOrder.map((i) => ({ ...i })));
-    setSavedItems(targetOrder.map((i) => ({ ...i })));
-  };
-
-  // Select a table and load its order (prompts if unconfirmed changes exist on current table)
-  const handleSelectTable = (tableId: string) => {
-    // 1. If clicking the currently active table, keep working cart and saved items intact!
-    if (currentTable === tableId) {
-      setShowTableSelectModal(false);
-      return;
-    }
-
-    // 2. If current table has unconfirmed changes, prompt before switching
-    if (currentTable) {
-      const { hasChanges } = getUnconfirmedOrderDetails();
-      if (hasChanges) {
-        setPendingTargetTableId(tableId);
-        setShowTableSelectModal(false);
-        setShowUnconfirmedModal(true);
-        return;
-      }
-    }
-
-    setShowTableSelectModal(false);
-    doSelectTable(tableId);
-  };
-  // Keep the ref pointing at the latest handleSelectTable for event listeners.
-  handleSelectTableRef.current = handleSelectTable;
-
-  // Clear current table (Exit to Takeaway mode)
-  const handleClearTable = () => {
-    let updatedTableOrders = { ...tableOrders };
-    if (currentTable) {
-      if (savedItems.length > 0) {
-        updatedTableOrders[currentTable] = savedItems;
-      } else {
-        delete updatedTableOrders[currentTable];
-      }
-    }
-    setTableOrders(updatedTableOrders);
-    localStorage.setItem("table_orders", JSON.stringify(updatedTableOrders));
-
-    setCurrentTable(null);
-    setOrderType("takeaway");
-    setCartItems([]);
-    setSavedItems([]);
-    setOrderNote("");
-  };
-
-  // Request to close/clear table: prompts if unconfirmed changes exist
-  const handleRequestClearTable = () => {
-    if (!currentTable) {
-      handleClearTable();
-      return;
-    }
-
-    const { hasChanges } = getUnconfirmedOrderDetails();
-    if (hasChanges) {
-      setPendingTargetTableId(null);
-      setShowUnconfirmedModal(true);
-      return;
-    }
-
-    handleClearTable();
-  };
-
-  // User chooses "إلغاء وعدم حفظ"
-  const handleDiscardUnconfirmedAndClear = () => {
-    let updatedTableOrders = { ...tableOrders };
-    if (currentTable) {
-      if (savedItems.length > 0) {
-        updatedTableOrders[currentTable] = savedItems;
-      } else {
-        delete updatedTableOrders[currentTable];
-      }
-      setTableOrders(updatedTableOrders);
-      localStorage.setItem("table_orders", JSON.stringify(updatedTableOrders));
-    }
-
-    const nextTable = pendingTargetTableId;
-    setPendingTargetTableId(null);
-    setShowUnconfirmedModal(false);
-
-    if (nextTable) {
-      doSelectTable(nextTable, updatedTableOrders);
-      toast("تم إلغاء الأصناف غير المؤكدة وفتح الطاولة المطلوبة.");
-    } else {
-      setCurrentTable(null);
-      setOrderType("takeaway");
-      setCartItems([]);
-      setSavedItems([]);
-      setOrderNote("");
-      toast("تم إلغاء الأصناف غير المؤكدة والعودة للوضع الافتراضي.");
-    }
-  };
-
-  // User chooses "حفظ المنتجات وإرسالها"
-  const handleSaveAndSendAndClear = () => {
-    const nextTable = pendingTargetTableId;
-    setPendingTargetTableId(null);
-    setShowUnconfirmedModal(false);
-    handleHoldOrder(nextTable);
-  };
-
-  // Handle Order Type Tab changes
-  const handleSetOrderType = (type: "dine_in" | "takeaway") => {
-    if (type === "takeaway") {
-      handleRequestClearTable();
-    } else {
-      setShowTableSelectModal(true);
-    }
-  };
-
   // Add item to cart
   const handleAddProduct = (product: Product) => {
     const updated = [...cartItems];
@@ -2197,224 +1272,39 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
       updated.push({ product, quantity: 1, notes: "" });
     }
 
-    updateCartAndSyncTable(updated);
-  };
-
-  // Actual actions that run after PIN validation or direct check
-  const executeUpdateQuantity = (
-    productId: string,
-    delta: number,
-    savedQty: number,
-    newQty: number,
-    reason?: string
-  ) => {
-    const item = cartItems.find((it) => it.product.id === productId);
-    if (!item) return;
-
-    const updated = cartItems
-      .map((it) => {
-        if (it.product.id === productId) {
-          return { ...it, quantity: newQty };
-        }
-        return it;
-      })
-      .filter((it): it is CartItem => it.quantity > 0);
-
-    updateCartAndSyncTable(updated);
-
-    // If part of a confirmed (already-printed) quantity was removed, fire a
-    // cancellation ticket to its destination and mark that amount as no longer
-    // outstanding so it isn't re-cancelled on hold/pay.
-    const cancelQty = Math.max(0, savedQty - Math.max(0, newQty));
-    if (cancelQty > 0) {
-      printPrepTickets(
-        [{ name: item.product.name, quantity: cancelQty, notes: item.notes || "", destination: (item.product.destination || "kitchen") }],
-        currentTable,
-        "إلغاء أصناف",
-        reason
-      );
-      setSavedItems((prev) =>
-        prev
-          .map((si) => (si.product.id === productId ? { ...si, quantity: newQty } : si))
-          .filter((si) => si.quantity > 0)
-      );
-    }
-
-    // Audit Log Void/Reduction
-    logDeletion(
-      currentTable || "تيك اواي",
-      "تقليل كمية",
-      item.product.name,
-      `تقليل كمية الصنف بمقدار (${delta}) من (${savedQty}) إلى (${newQty}) — سبب الإلغاء: ${reason || "غير محدد"}`
-    );
-  };
-
-  const executeRemoveItem = (productId: string, savedQty: number, reason?: string) => {
-    const item = cartItems.find((it) => it.product.id === productId);
-    if (!item) return;
-
-    const updated = cartItems.filter((it) => it.product.id !== productId);
-
-    updateCartAndSyncTable(updated);
-
-    // Cancel the confirmed quantity of the removed item on its destination.
-    if (savedQty > 0) {
-      printPrepTickets(
-        [{ name: item.product.name, quantity: savedQty, notes: item.notes || "", destination: (item.product.destination || "kitchen") }],
-        currentTable,
-        "إلغاء أصناف",
-        reason
-      );
-      setSavedItems((prev) => prev.filter((si) => si.product.id !== productId));
-    }
-
-    // Audit Log Remove
-    logDeletion(
-      currentTable || "تيك اواي",
-      "حذف صنف",
-      item.product.name,
-      `حذف الصنف بالكامل وكان مسجلاً منه (${savedQty}) حبة — سبب الحذف: ${reason || "غير محدد"}`
-    );
+    setCartItems(updated);
   };
 
   const executeClearCart = (cancelReason?: string) => {
-    // Print cancellation for all currently saved items
-    const cancelledItemsToPrint: any[] = [];
-    savedItems.forEach((savedItem) => {
-      if (savedItem.quantity > 0) {
-        cancelledItemsToPrint.push({
-          name: `${savedItem.product.name} (إلغاء/حذف)`,
-          quantity: savedItem.quantity,
-          notes: savedItem.notes,
-        });
-      }
-    });
+    toast.success("تم تفريغ الفاتورة بنجاح.");
 
-    if (cancelledItemsToPrint.length > 0 && currentTable) {
-      invoke("simulate_kitchen_print", {
-        orderType,
-        table: currentTable,
-        items: cancelledItemsToPrint,
-      }).catch((err: any) => console.error("Error invoking simulate_kitchen_print for clear cart:", err));
-      // Real cancellation bons, split by destination (bar/kitchen).
-      const prep = savedItems
-        .filter((si) => si.quantity > 0)
-        .map((si) => ({
-          name: si.product.name,
-          quantity: si.quantity,
-          notes: si.notes || "",
-          destination: (si.product.destination || "kitchen") as "bar" | "kitchen",
-        }));
-      if (prep.length > 0) printPrepTickets(prep, currentTable, "إلغاء أصناف", cancelReason);
-      toast.success("تم تفريغ الفاتورة وإرسال بونات إلغاء الأصناف للمطبخ/البار!");
-    } else {
-      toast.success("تم تفريغ الفاتورة بنجاح.");
-    }
-
-    // Log deletion for the cancelled order with its reason
     logDeletion(
-      currentTable || "تيك اواي",
+      "بيع مباشر",
       "إلغاء أوردر",
       "كامل الطلب",
       `سبب الإلغاء: ${cancelReason || "غير محدد"} — عدد الأصناف: ${cartItems.length}`
     );
 
-    // Log deletion for each saved item
-    cartItems.forEach((item) => {
-      const savedQty = savedItems.find((si) => si.product.id === item.product.id)?.quantity || 0;
-      if (savedQty > 0) {
-        logDeletion(
-          currentTable || "تيك اواي",
-          "حذف صنف",
-          item.product.name,
-          `إلغاء الطلب (${cancelReason || "غير محدد"}) - الصنف المسجل منه (${savedQty}) حبة`
-        );
-      }
-    });
-
     setCartItems([]);
-    setSavedItems([]);
-    if (currentTable) {
-      const updatedTableOrders = { ...tableOrders };
-      delete updatedTableOrders[currentTable];
-      setTableOrders(updatedTableOrders);
-      localStorage.setItem("table_orders", JSON.stringify(updatedTableOrders));
-    }
   };
 
-  // Update item quantity (Intercept with mandatory reason and PIN if reducing saved quantity)
+  // Update item quantity
   const handleUpdateQuantity = (productId: string, delta: number) => {
-    const item = cartItems.find((item) => item.product.id === productId);
-    if (!item) return;
+    const updated = cartItems
+      .map((item) => {
+        if (item.product.id === productId) {
+          return { ...item, quantity: item.quantity + delta };
+        }
+        return item;
+      })
+      .filter((item): item is CartItem => item.quantity > 0);
 
-    const newQty = item.quantity + delta;
-    const savedQty = savedItems.find((si) => si.product.id === productId)?.quantity || 0;
-
-    if (newQty < savedQty) {
-      // Reducing an already-confirmed (printed) item requires mandatory reason:
-      setCancelItemTarget({
-        productId,
-        productName: item.product.name,
-        quantity: Math.abs(delta),
-        delta,
-      });
-    } else {
-      const updated = cartItems
-        .map((item) => {
-          if (item.product.id === productId) {
-            return { ...item, quantity: newQty };
-          }
-          return item;
-        })
-        .filter((item): item is CartItem => item.quantity > 0);
-
-      updateCartAndSyncTable(updated);
-    }
+    setCartItems(updated);
   };
 
-  // Remove item from cart (Intercept with mandatory reason and PIN if it has saved quantity)
+  // Remove item from cart
   const handleRemoveItem = (productId: string) => {
-    const savedQty = savedItems.find((si) => si.product.id === productId)?.quantity || 0;
-    const item = cartItems.find((ci) => ci.product.id === productId);
-
-    if (savedQty > 0) {
-      // Removing an already-confirmed item requires mandatory reason:
-      setCancelItemTarget({
-        productId,
-        productName: item?.product.name || "صنف",
-        quantity: savedQty,
-      });
-    } else {
-      const updated = cartItems.filter((item) => item.product.id !== productId);
-      updateCartAndSyncTable(updated);
-    }
-  };
-
-  // Process confirmed item deletion/reduction after reason is entered
-  const handleConfirmCancelItem = (reason: string) => {
-    if (!cancelItemTarget) return;
-    const { productId, quantity, delta } = cancelItemTarget;
-    setCancelItemTarget(null);
-
-    if (delta !== undefined) {
-      // Quantity reduction
-      const savedQty = savedItems.find((si) => si.product.id === productId)?.quantity || 0;
-      const currentQty = cartItems.find((ci) => ci.product.id === productId)?.quantity || 0;
-      if (pinProtectionEnabled) {
-        setPendingAction({ type: "update_quantity", productId, delta, reason });
-        setShowPinModal(true);
-      } else {
-        executeUpdateQuantity(productId, delta, savedQty, currentQty + delta, reason);
-      }
-    } else {
-      // Full removal
-      if (pinProtectionEnabled) {
-        setPendingAction({ type: "remove_item", productId, reason });
-        setShowPinModal(true);
-      } else {
-        executeRemoveItem(productId, quantity, reason);
-      }
-    }
+    setCartItems(cartItems.filter((item) => item.product.id !== productId));
   };
 
   // Clear / Cancel current order (Prompts for mandatory cancellation reason)
@@ -2425,37 +1315,14 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
 
   const handleConfirmCancelOrder = (reason: string) => {
     setShowCancelOrderModal(false);
-    const hasSavedItems = cartItems.some((item) =>
-      savedItems.some((si) => si.product.id === item.product.id && si.quantity > 0)
-    );
-
-    if (hasSavedItems && pinProtectionEnabled) {
-      setPendingAction({ type: "clear_cart", reason });
-      setShowPinModal(true);
-    } else {
-      executeClearCart(reason);
-    }
+    executeClearCart(reason);
   };
 
   // Execute the authorized pending action after PIN validation
   const handlePinSuccess = () => {
     if (!pendingAction) return;
 
-    if (pendingAction.type === "update_quantity") {
-      const { productId, delta, reason } = pendingAction;
-      const savedQty = savedItems.find((si) => si.product.id === productId)?.quantity || 0;
-      const currentQty = cartItems.find((ci) => ci.product.id === productId)?.quantity || 0;
-      executeUpdateQuantity(productId, delta, savedQty, currentQty + delta, reason);
-
-    } else if (pendingAction.type === "remove_item") {
-      const { productId, reason } = pendingAction;
-      const savedQty = savedItems.find((si) => si.product.id === productId)?.quantity || 0;
-      executeRemoveItem(productId, savedQty, reason);
-
-    } else if (pendingAction.type === "clear_cart") {
-      executeClearCart(pendingAction.reason);
-
-    } else if (pendingAction.type === "open_admin") {
+    if (pendingAction.type === "open_admin") {
       setCurrentView("admin");
     }
 
@@ -2465,162 +1332,11 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
 
   // Update item custom notes
   const handleUpdateNotes = (productId: string, notes: string) => {
-    const updated = cartItems.map((item) =>
-      item.product.id === productId ? { ...item, notes } : item
+    setCartItems(
+      cartItems.map((item) =>
+        item.product.id === productId ? { ...item, notes } : item
+      )
     );
-    updateCartAndSyncTable(updated);
-  };
-
-  // Split preparation items by destination and print each group to its own
-  // printer: bar items → bar printer, kitchen items → kitchen printer. A
-  // destination with no items prints nothing; with no dedicated printer set it
-  // falls back to the main (receipt) printer.
-  const printPrepTickets = (
-    items: { name: string; quantity: number; notes: string; destination: "bar" | "kitchen" }[],
-    spaceId: string | null,
-    headerLabel: string,
-    note?: string
-  ) => {
-    const spaceName = spaceId ? spaces.find((s) => s.id === spaceId)?.name || spaceId : null;
-    const generalNote = (note || "").trim();
-    const groups: { dest: "bar" | "kitchen"; label: string; printer: string }[] = [
-      { dest: "bar", label: "البار", printer: (barPrinterName || printerName).trim() },
-      { dest: "kitchen", label: "المطبخ", printer: (kitchenPrinterName || printerName).trim() },
-    ];
-    const isCancellation = headerLabel.includes("إلغاء");
-
-    groups.forEach((g) => {
-      const groupItems = items.filter((it) => (it.destination || "kitchen") === g.dest);
-      if (groupItems.length === 0 || !g.printer) return;
-
-      const L: string[] = [
-        "#!compact",
-        "#!doc:rtl",
-      ];
-      if (isCancellation) {
-        L.push("[black_bar]");
-        L.push(`#!h ${g.label}`);
-        L.push("#!hx *** بون إلغاء ***");
-      } else {
-        L.push(`#!h ${g.label}`);
-        L.push(`#!b ${headerLabel}`);
-      }
-      L.push(`#!c ${formatDateTime12(new Date())}`);
-      L.push(spaceName ? `#!hx ${spaceName}` : "#!c تيك أواي");
-      if (isCancellation && generalNote) {
-        L.push(`#!bs سبب الإلغاء: ${generalNote}`);
-      } else if (generalNote) {
-        L.push(`#!bs ملاحظة عامة: ${generalNote}`);
-      }
-      L.push("[hr]", "#!bs الصنف\tالعدد", "[hr]");
-      // Two BOLD larger columns: item name on the RIGHT, quantity on the LEFT (no ×).
-      // A horizontal rule separates every item from the next.
-      groupItems.forEach((it, idx) => {
-        L.push(`#!bs ${it.name}\t${it.quantity}`);
-        if (it.notes) L.push(`#!bs   - ملاحظة: ${it.notes}`);
-        if (idx < groupItems.length - 1) L.push("[hr]");
-      });
-      L.push("[hr]");
-      const text = L.join("\n") + "\n";
-      smartPrint(g.printer, text).catch((err: any) =>
-        console.error(`Error printing ${g.label} ticket:`, err)
-      );
-    });
-  };
-
-  // Suspend current order (Hold Order / Send to kitchen/bar)
-  const handleHoldOrder = (targetTableAfterSave?: string | null) => {
-    const nextTableId =
-      typeof targetTableAfterSave === "string" && targetTableAfterSave.trim().length > 0
-        ? targetTableAfterSave.trim()
-        : null;
-
-    if (cartItems.length === 0) return;
-
-    if (!currentTable) {
-      toast.error("الرجاء تحديد طاولة أولاً لتعليق الطلب عليها.");
-      setShowTableSelectModal(true);
-      return;
-    }
-
-    // 1. Calculate new items to print
-    const newItemsToPrint: any[] = [];
-    cartItems.forEach((item) => {
-      const saved = savedItems.find((si) => si.product.id === item.product.id);
-      const savedQty = saved ? saved.quantity : 0;
-      const addedQty = item.quantity - savedQty;
-
-      if (addedQty > 0) {
-        newItemsToPrint.push({
-          name: item.product.name,
-          quantity: addedQty,
-          notes: item.notes,
-          destination: item.product.destination || "kitchen",
-        });
-      }
-    });
-
-    // 2. Calculate cancelled/reduced items to print
-    const cancelledItemsToPrint: any[] = [];
-    savedItems.forEach((savedItem) => {
-      const current = cartItems.find((item) => item.product.id === savedItem.product.id);
-      const currentQty = current ? current.quantity : 0;
-      const reducedQty = savedItem.quantity - currentQty;
-
-      if (reducedQty > 0) {
-        cancelledItemsToPrint.push({
-          name: `${savedItem.product.name} (إلغاء/حذف)`,
-          quantity: reducedQty,
-          notes: current?.notes || "",
-          destination: savedItem.product.destination || "kitchen",
-        });
-      }
-    });
-
-    const updatedTableOrders = { ...tableOrders, [currentTable]: cartItems };
-    setTableOrders(updatedTableOrders);
-    localStorage.setItem("table_orders", JSON.stringify(updatedTableOrders));
-
-    // Print new items to their destination printers (bar/kitchen)
-    if (newItemsToPrint.length > 0) {
-      invoke("simulate_kitchen_print", {
-        orderType,
-        table: currentTable,
-        items: newItemsToPrint,
-      }).catch((err: any) => console.error("Error invoking simulate_kitchen_print:", err));
-      printPrepTickets(newItemsToPrint, currentTable, "بون تحضير", orderNote);
-    }
-
-    // Print cancelled items to their destination printers
-    if (cancelledItemsToPrint.length > 0) {
-      invoke("simulate_kitchen_print", {
-        orderType,
-        table: currentTable,
-        items: cancelledItemsToPrint,
-      }).catch((err: any) => console.error("Error invoking simulate_kitchen_print for cancellations:", err));
-      printPrepTickets(cancelledItemsToPrint, currentTable, "إلغاء أصناف");
-    }
-
-    // Toast notifications based on what actually happened
-    if (newItemsToPrint.length > 0 && cancelledItemsToPrint.length > 0) {
-      toast.success("تم تحديث الطلب وإرسال التعديلات (إضافة وإلغاء) للمطبخ/البار!");
-    } else if (newItemsToPrint.length > 0) {
-      toast.success("تم حفظ الطلب وإرسال الأصناف الجديدة للمطبخ/البار!");
-    } else if (cancelledItemsToPrint.length > 0) {
-      toast.success("تم تعديل الطلب وإرسال بون الإلغاء للمطبخ/البار!");
-    } else {
-      toast.success("تم حفظ الطلب دون تغييرات جديدة.");
-    }
-
-    if (nextTableId) {
-      doSelectTable(nextTableId, updatedTableOrders);
-    } else {
-      setCartItems([]);
-      setSavedItems([]);
-      setCurrentTable(null);
-      setOrderType("takeaway");
-      setOrderNote("");
-    }
   };
 
   // Complete checkout payment
@@ -2629,9 +1345,7 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
     amountReceived: number,
     change: number,
     printReceipt: boolean = true,
-    hourlyRateOverride?: number,
-    discountPercent: number = 0,
-    roomSecondsOverride?: number
+    discountPercent: number = 0
   ) => {
     const subtotal = cartItems.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
     // Discount % off subtotal; tax applies to the discounted amount (matches
@@ -2639,81 +1353,25 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
     const discountAmount = subtotal * (Math.min(100, Math.max(0, discountPercent)) / 100);
     const taxable = Math.max(0, subtotal - discountAmount);
     const tax = taxEnabled ? (taxable * (taxRate / 100)) : 0;
+    const total = taxable + tax;
 
-    // Bill any PS-room time on this space — running OR paused (banked) — and
-    // end the session afterwards. The cashier may override the hourly rate for
-    // this bill only; the charge is always rounded up to a whole pound.
-    const payingRoom =
-      currentSpace && currentSpace.type === "ps_room" && roomElapsedSeconds > 0
-        ? currentSpace
-        : null;
-    const effectiveRate =
-      hourlyRateOverride !== undefined && hourlyRateOverride >= 0
-        ? hourlyRateOverride
-        : currentSpace?.hourly_rate ?? 0;
-    // The cashier can override the billed time (hours/minutes) in the payment
-    // dialog, otherwise the actual elapsed time is used.
-    const paidRoomSeconds = payingRoom
-      ? (roomSecondsOverride !== undefined && roomSecondsOverride >= 0 ? roomSecondsOverride : roomElapsedSeconds)
-      : 0;
-    const paidRoomCharge = payingRoom ? api.roomCharge(paidRoomSeconds, effectiveRate) : 0;
-    const total = taxable + tax + paidRoomCharge;
-
-    // Call Rust to simulate kitchen/bar print for any unsaved items on checkout
-    const newItemsToPrint: any[] = [];
-    cartItems.forEach((item) => {
-      const saved = savedItems.find((si) => si.product.id === item.product.id);
-      const savedQty = saved ? saved.quantity : 0;
-      const addedQty = item.quantity - savedQty;
-
-      if (addedQty > 0) {
-        newItemsToPrint.push({
-          name: item.product.name,
-          quantity: addedQty,
-          notes: item.notes,
-          destination: item.product.destination || "kitchen",
-        });
-      }
-    });
-
-    if (newItemsToPrint.length > 0) {
-      invoke("simulate_kitchen_print", {
-        orderType,
-        table: currentTable,
-        items: newItemsToPrint,
-      }).catch((err: any) => console.error("Error invoking simulate_kitchen_print:", err));
-      printPrepTickets(newItemsToPrint, currentTable, "بون تحضير", orderNote);
-    }
-
-    // Record the paid order in SQLite (incl. any room time charge) and deduct
-    // raw-material stock (via BOM).
-    recordSaleOrder(cartItems, method, paidRoomCharge, discountPercent);
+    // Record the paid order in SQLite and deduct raw-material stock (via BOM).
+    recordSaleOrder(cartItems, method, discountPercent);
 
     // Update current shift sales statistics
     if (currentShift) {
       const currentSoldItems = currentShift.soldItems || [];
-      let saleKitchen = 0;
-      let saleBar = 0;
-      const newSoldItems: ShiftProductItem[] = cartItems.map((item) => {
-        const lineTotal = item.product.price * item.quantity;
-        const dest = (item.product.destination as string) || "kitchen";
-        if (dest === "bar") saleBar += lineTotal;
-        else saleKitchen += lineTotal;
-        return {
-          productId: item.product.id,
-          productName: item.product.name,
-          quantity: item.quantity,
-          price: item.product.price,
-          destination: dest,
-        };
-      });
+      const newSoldItems: ShiftProductItem[] = cartItems.map((item) => ({
+        productId: item.product.id,
+        productName: item.product.name,
+        quantity: item.quantity,
+        price: item.product.price,
+      }));
 
       const updatedShift: Shift = {
         ...currentShift,
         totalSalesCash: currentShift.totalSalesCash + (method === "cash" ? total : 0),
         totalSalesCard: currentShift.totalSalesCard + (method !== "cash" ? total : 0),
-        kitchenSales: (currentShift.kitchenSales || 0) + saleKitchen,
-        barSales: (currentShift.barSales || 0) + saleBar,
         salesCount: currentShift.salesCount + 1,
         soldItems: [...currentSoldItems, ...newSoldItems],
       };
@@ -2723,9 +1381,7 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
 
     const orderNumber = Math.floor(Math.random() * 900) + 100;
 
-    // Real Customer Invoice Print — only when the cashier chose to print a
-    // receipt. Payment is recorded and the drawer settled either way; kitchen/
-    // bar prep bons for new items already printed above.
+    // Real Customer Invoice Print — only when the cashier chose to print a receipt.
     if (printReceipt && printerName.trim()) {
       const printText = buildReceiptText({
         restaurantName,
@@ -2733,7 +1389,6 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
         dateStr: formatDateTime12(new Date()),
         cashier: currentCashier?.name,
         method,
-        tableLabel: currentTable ? (currentSpace?.name || currentTable) : undefined,
         items: cartItems.map((item) => ({
           name: item.product.name,
           price: item.product.price,
@@ -2742,7 +1397,6 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
         subtotal,
         discountPercent,
         discountAmount,
-        roomCharge: paidRoomCharge,
         taxEnabled,
         taxRate,
         tax,
@@ -2762,44 +1416,17 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
       orderNumber
     });
 
-    // Clean up table order as it is paid
-    let updatedTableOrders = { ...tableOrders };
-    if (currentTable) {
-      delete updatedTableOrders[currentTable];
-    }
-    setTableOrders(updatedTableOrders);
-    localStorage.setItem("table_orders", JSON.stringify(updatedTableOrders));
-
     setShowPaymentModal(false);
 
     // Reset state
     setCartItems([]);
-    setSavedItems([]);
-    setCurrentTable(null);
-    setOrderType("takeaway");
     setOrderNote("");
-
-    // Stop the room timer now that its bill is settled.
-    if (payingRoom) {
-      api
-        .stopRoom(payingRoom.id)
-        .then(() => refreshRooms())
-        .catch((e) => console.error("Error stopping room after payment:", e));
-    }
   };
 
   // Print a copy of the CURRENT bill without settling it: no payment, no stock
-  // deduction, the table stays open and the cart untouched. Same layout as the
-  // paid receipt but marked "(نسخة)" and without a payment method.
-  // Supports rateOverride, secondsOverride, and discountPercentOverride for room adjustments.
-  const handlePrintCopy = (
-    rateOverride?: number,
-    secondsOverride?: number,
-    discountPercentOverride?: number
-  ) => {
-    const hasRoom =
-      currentSpace && currentSpace.type === "ps_room" && (currentSpace.status === "occupied" || roomElapsedSeconds > 0);
-    if (cartItems.length === 0 && !hasRoom) {
+  // deduction, the cart remains untouched.
+  const handlePrintCopy = (discountPercentOverride?: number) => {
+    if (cartItems.length === 0) {
       toast.error("لا يوجد ما يُطبع في الفاتورة الحالية.");
       return;
     }
@@ -2813,18 +1440,13 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
     const discAmt = discPct > 0 ? sub * (discPct / 100) : 0;
     const taxable = Math.max(0, sub - discAmt);
     const tax = taxEnabled ? taxable * (taxRate / 100) : 0;
-
-    const effectiveRate = rateOverride !== undefined ? rateOverride : (currentSpace?.hourly_rate || 0);
-    const effectiveSeconds = secondsOverride !== undefined ? secondsOverride : roomElapsedSeconds;
-    const roomCharge = hasRoom ? Math.ceil((effectiveSeconds / 3600) * effectiveRate) : 0;
-    const total = taxable + tax + roomCharge;
+    const total = taxable + tax;
 
     const printText = buildReceiptText({
       restaurantName,
       orderNumber: "—",
       dateStr: formatDateTime12(new Date()),
       cashier: currentCashier?.name,
-      tableLabel: currentTable ? (currentSpace?.name || currentTable) : undefined,
       items: cartItems.map((item) => ({
         name: item.product.name,
         price: item.product.price,
@@ -2833,7 +1455,6 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
       subtotal: sub,
       discountPercent: discPct > 0 ? discPct : undefined,
       discountAmount: discAmt > 0 ? discAmt : undefined,
-      roomCharge,
       taxEnabled,
       taxRate,
       tax,
@@ -2851,17 +1472,6 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
   };
 
   const subtotalSum = cartItems.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
-
-  // The currently selected space (table or PS room), if any.
-  const currentSpace = currentTable ? spaces.find((s) => s.id === currentTable) || null : null;
-
-  // Live time for a PS room: banked (paused) seconds + the running segment, so
-  // pausing and resuming continues instead of restarting. The charge is always
-  // rounded UP to a whole pound (no fractions).
-  const isRoom = currentSpace?.type === "ps_room";
-  const roomElapsedSeconds = isRoom ? api.roomElapsed(currentSpace, nowMs) : 0;
-  // A paused room still owes its banked time, so bill whenever any time exists.
-  const roomTimeCharge = isRoom ? api.roomCharge(roomElapsedSeconds, currentSpace?.hourly_rate) : 0;
 
   // First-run onboarding: shown while the catalog is still empty.
   const showOnboarding = !onboardingDismissed && products.length === 0;
@@ -2927,15 +1537,12 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
           categories={categories}
           products={products}
           ingredients={inventory}
-          spaces={spaces}
           taxEnabled={taxEnabled}
           taxRate={taxRate}
           supervisorPin={supervisorPin}
           pinProtectionEnabled={pinProtectionEnabled}
           restaurantName={restaurantName}
           printerName={printerName}
-          barPrinterName={barPrinterName}
-          kitchenPrinterName={kitchenPrinterName}
           cashiers={cashiers}
 
           onClose={() => setCurrentView("pos")}
@@ -2950,11 +1557,6 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
           onSetCost={handleSetCost}
           onChangeUnit={handleChangeUnit}
           onSetPackage={handleSetPackage}
-          onAddTableNamed={handleAddTableNamed}
-          onAddRoom={handleAddRoom}
-          onUpdateSpace={handleUpdateSpace}
-          onDeleteSpace={handleDeleteTable}
-          onReorderSpaces={handleReorderSpaces}
           onSaveSettings={handleSaveSettings}
           onAddCashier={handleAddCashier}
           onUpdateCashier={handleUpdateCashier}
@@ -2970,9 +1572,6 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
       {/* 1. Header Area */}
       <Header
         operatorName={currentCashier.name}
-        currentTable={currentSpace ? currentSpace.name : currentTable}
-        onShowTables={() => setShowTableSelectModal(true)}
-        occupiedTablesCount={Object.keys(tableOrders).length}
         onShowInventory={() => setShowInventoryModal(true)}
         onShowAdmin={() => {
           setPendingAction({ type: "open_admin" });
@@ -3006,7 +1605,6 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
           }
         }}
         onShowWaste={() => setShowWasteModal(true)}
-        occupiedRoomsCount={rooms.filter((r) => r.status === "occupied" || !!r.start_time || (r.accumulated_seconds || 0) > 0).length}
       />
 
       {/* 2. Main Workspace Layout */}
@@ -3014,55 +1612,16 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
         {/* Left Column: Cart */}
         <Cart
           items={cartItems}
-          orderType={orderType}
-          currentTable={currentSpace ? currentSpace.name : currentTable}
           taxEnabled={taxEnabled}
           taxRate={taxRate}
-          isRoom={isRoom}
-          roomActive={isRoom && roomElapsedSeconds > 0}
-          roomRunning={isRoom && !!currentSpace?.start_time}
-          roomElapsedSeconds={roomElapsedSeconds}
-          roomTimeCharge={roomTimeCharge}
           orderNote={orderNote}
-          hasUnconfirmed={getUnconfirmedOrderDetails().hasChanges}
-          onCloseTable={handleRequestClearTable}
           onOrderNoteChange={setOrderNote}
-          onSetOrderType={handleSetOrderType}
           onUpdateQuantity={handleUpdateQuantity}
           onRemoveItem={handleRemoveItem}
           onUpdateNotes={handleUpdateNotes}
           onClearCart={handleClearCart}
-          onHoldOrder={() => handleHoldOrder()}
           onPay={() => setShowPaymentModal(true)}
-          onShowTables={() => setShowTableSelectModal(true)}
-          onTransfer={() => setShowTransferModal(true)}
-          onPrintCopy={() => {
-            if (isRoom && (currentSpace?.status === "occupied" || roomElapsedSeconds > 0)) {
-              setShowRoomCopyModal(true);
-            } else {
-              handlePrintCopy();
-            }
-          }}
-          onCancelRoomTime={
-            isRoom && (currentSpace?.status === "occupied" || roomElapsedSeconds > 0) && currentTable
-              ? () => handleCancelRoomTime(currentTable)
-              : undefined
-          }
-          onPauseRoomTime={
-            isRoom && !!currentSpace?.start_time && currentTable
-              ? () => handlePauseRoom(currentTable)
-              : undefined
-          }
-          onResumeRoomTime={
-            isRoom && !currentSpace?.start_time && (currentSpace?.accumulated_seconds || 0) > 0 && currentTable
-              ? () => handleResumeRoom(currentTable)
-              : undefined
-          }
-          onStartRoomTime={
-            isRoom && !currentSpace?.start_time && (currentSpace?.accumulated_seconds || 0) === 0 && currentTable
-              ? () => handleStartRoom(currentTable)
-              : undefined
-          }
+          onPrintCopy={() => handlePrintCopy()}
         />
 
         {/* Right Column: Menu categories + grid */}
@@ -3090,13 +1649,9 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
           taxEnabled={taxEnabled}
           taxRate={taxRate}
           items={cartItems.map((it) => ({ price: it.product.price, minPrice: it.product.minPrice || 0, quantity: it.quantity }))}
-          isRoom={isRoom}
-          roomName={currentSpace?.name || ""}
-          roomSeconds={roomElapsedSeconds}
-          roomDefaultRate={currentSpace?.hourly_rate || 0}
           onClose={() => setShowPaymentModal(false)}
-          onPrintCopyWithOverrides={(rate, seconds, disc) => {
-            handlePrintCopy(rate, seconds, disc);
+          onPrintCopyWithOverrides={(disc) => {
+            handlePrintCopy(disc);
           }}
           onPaymentComplete={handlePaymentComplete}
         />
@@ -3107,65 +1662,6 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
         <WelcomeModal
           onOpenAdmin={() => setCurrentView("admin")}
           onDismiss={dismissOnboarding}
-        />
-      )}
-
-      {/* Transfer / merge / split modal */}
-      {showTransferModal && currentTable && (
-        <TransferModal
-          fromSpaceId={currentTable}
-          fromSpaceName={currentSpace ? currentSpace.name : currentTable}
-          items={cartItems}
-          spaces={spaces}
-          occupiedIds={Object.keys(tableOrders)}
-          isRoom={isRoom}
-          roomSeconds={roomElapsedSeconds}
-          onClose={() => setShowTransferModal(false)}
-          onConfirm={(toId, moves, transferTime) => handleTransfer(currentTable, toId, moves, transferTime)}
-        />
-      )}
-
-      {/* Tables & Rooms Map */}
-      {showTableSelectModal && (
-        <TableSelectModal
-          spaces={spaces}
-          occupiedTables={Object.keys(tableOrders)}
-          selectedTable={currentTable}
-          nowMs={nowMs}
-          onClose={() => setShowTableSelectModal(false)}
-          onSelectTable={handleSelectTable}
-          onStartRoom={handleStartRoom}
-          onPauseRoom={handlePauseRoom}
-          onResumeRoom={handleResumeRoom}
-          onCancelRoomTime={handleCancelRoomTime}
-        />
-      )}
-
-      {/* Room Copy Modal (Custom Time & Hourly Rate) */}
-      {showRoomCopyModal && currentSpace && (
-        <RoomCopyModal
-          roomName={currentSpace.name}
-          actualSeconds={roomElapsedSeconds}
-          defaultRate={currentSpace.hourly_rate || 0}
-          itemsSubtotal={subtotalSum}
-          taxEnabled={taxEnabled}
-          taxRate={taxRate}
-          onClose={() => setShowRoomCopyModal(false)}
-          onConfirmPrint={(rateOverride, secondsOverride) => {
-            setShowRoomCopyModal(false);
-            handlePrintCopy(rateOverride, secondsOverride);
-          }}
-        />
-      )}
-
-      {/* Cancel Confirmed Item Modal (Mandatory Reason) */}
-      {cancelItemTarget && (
-        <CancelItemModal
-          productName={cancelItemTarget.productName}
-          cancelQuantity={cancelItemTarget.quantity}
-          tableName={currentSpace ? currentSpace.name : (currentTable || undefined)}
-          onClose={() => setCancelItemTarget(null)}
-          onConfirm={handleConfirmCancelItem}
         />
       )}
 
@@ -3194,7 +1690,6 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
       {showCloseShiftModal && currentShift && (
         <CloseShiftModal
           shift={currentShift}
-          products={products}
           onClose={() => setShowCloseShiftModal(false)}
           onConfirm={handleConfirmCloseShift}
         />
@@ -3203,25 +1698,9 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
       {/* Cancel Order Modal (Required Reason) */}
       {showCancelOrderModal && (
         <CancelOrderModal
-          tableName={currentSpace ? currentSpace.name : (currentTable || undefined)}
           itemsCount={cartItems.length}
           onClose={() => setShowCancelOrderModal(false)}
           onConfirm={handleConfirmCancelOrder}
-        />
-      )}
-
-      {/* Unconfirmed Order on Close Modal */}
-      {showUnconfirmedModal && currentTable && (
-        <UnconfirmedOrderModal
-          tableName={currentSpace ? currentSpace.name : currentTable}
-          unconfirmedItems={getUnconfirmedOrderDetails().unconfirmedItems}
-          hasReductions={getUnconfirmedOrderDetails().hasReductions}
-          onDiscard={handleDiscardUnconfirmedAndClear}
-          onSaveAndSend={handleSaveAndSendAndClear}
-          onClose={() => {
-            setPendingTargetTableId(null);
-            setShowUnconfirmedModal(false);
-          }}
         />
       )}
 
@@ -3237,7 +1716,6 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
       {showShiftStatusModal && currentShift && (
         <ShiftStatusModal
           shift={currentShift}
-          products={products}
           onClose={() => setShowShiftStatusModal(false)}
         />
       )}
@@ -3247,7 +1725,6 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
         <ShiftReportModal
           shift={currentShift}
           shifts={[currentShift, ...shiftReportShifts]}
-          spaces={spaces}
           restaurantName={restaurantName}
           onClose={() => setShowShiftReportModal(false)}
         />
@@ -3292,7 +1769,6 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
           printerName={printerName}
           shifts={shiftsForFilter}
           currentShiftId={currentShift?.id ?? null}
-          spaces={spaces}
           onShiftUpdated={(updatedShift) => {
             if (updatedShift) {
               if (currentShift && updatedShift.id === currentShift.id) {
@@ -3316,7 +1792,17 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
             </div>
             <div className="modal-body" style={{ backgroundColor: "#fff", color: "#111", padding: "25px", fontFamily: "monospace" }}>
               <div style={{ textAlign: "center", marginBottom: "15px" }}>
-                <h2 style={{ fontSize: "1.4rem", margin: "5px 0" }}>{restaurantName}</h2>
+                <img
+                  src="/king.png"
+                  alt="الملك للطباعة"
+                  style={{ height: "64px", width: "auto", objectFit: "contain", marginBottom: "6px" }}
+                />
+                <h2 style={{ fontSize: "1.3rem", margin: "4px 0" }}>{restaurantName}</h2>
+                <div style={{ fontSize: "0.75rem", color: "#555", lineHeight: 1.5 }}>
+                  <div>فاقوس. شارع الدروس. أمام فرع اتصالات</div>
+                  <div>بجوار مدرسة المنشأة</div>
+                  <div style={{ fontWeight: "bold", marginTop: "2px" }}>01061514136</div>
+                </div>
               </div>
 
               <div style={{ borderTop: "1px dashed #ccc", borderBottom: "1px dashed #ccc", padding: "10px 0", margin: "10px 0", fontSize: "0.85rem" }}>
@@ -3362,8 +1848,8 @@ ${capCard > 0 ? `منها تيك أواي كابتن: ${capCard.toFixed(2)} ج.�
               </div>
 
               <div style={{ textAlign: "center", marginTop: "20px", fontSize: "0.8rem", color: "#888", borderTop: "1px dashed #ccc", paddingTop: "15px" }}>
-                <p>شكراً لزيارتكم</p>
-                <p>نتشرف بزيارتكم مرة أخرى</p>
+                <p>شكراً لتعاملكم معنا</p>
+                <p>نتشرف بخدمتكم دائماً</p>
               </div>
             </div>
             <div className="modal-footer" style={{ justifyContent: "center" }}>

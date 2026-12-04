@@ -20,26 +20,39 @@ pub const WIDTH: usize = 576;
 
 const AMIRI: &[u8] = include_bytes!("../assets/Amiri-Regular.ttf");
 const INTER: &[u8] = include_bytes!("../assets/Inter-Regular.ttf");
-/// Brand logo printed at the top of the customer receipt (see `#!logo` markup).
-const LOGO: &[u8] = include_bytes!("../assets/logo.jpeg");
+/// Brand logo printed at the top of the customer receipt (see `[logo]` markup).
+const LOGO: &[u8] = include_bytes!("../assets/king.png");
 
 /// Target logo width on the receipt, in dots (centered). Height is proportional.
-const LOGO_WIDTH: usize = 300;
+const LOGO_WIDTH: usize = 280;
 
 /// The bundled logo decoded once to (width, height, grayscale ink coverage
 /// where 255 = full black ink), already scaled to `LOGO_WIDTH`.
+/// Handles RGBA transparency (transparent background stays white) and boosts
+/// contrast so metallic/gold logos print crisply on 1-bit thermal paper.
 fn logo() -> &'static (usize, usize, Vec<u8>) {
     static L: OnceLock<(usize, usize, Vec<u8>)> = OnceLock::new();
     L.get_or_init(|| {
         match image::load_from_memory(LOGO) {
             Ok(img) => {
-                let gray = img.to_luma8();
-                let (w0, h0) = (gray.width().max(1), gray.height().max(1));
+                let rgba = img.to_rgba8();
+                let (w0, h0) = (rgba.width().max(1), rgba.height().max(1));
                 let target_w = LOGO_WIDTH.min(WIDTH - 24) as u32;
                 let target_h = ((h0 as f32) * (target_w as f32 / w0 as f32)).round().max(1.0) as u32;
-                let scaled = image::imageops::resize(&gray, target_w, target_h, image::imageops::FilterType::Triangle);
-                // Convert luminance → ink coverage (dark pixels print).
-                let ink: Vec<u8> = scaled.pixels().map(|p| 255u8.saturating_sub(p.0[0])).collect();
+                let scaled = image::imageops::resize(&rgba, target_w, target_h, image::imageops::FilterType::Triangle);
+                let ink: Vec<u8> = scaled
+                    .pixels()
+                    .map(|p| {
+                        let [r, g, b, a] = p.0;
+                        if a < 25 {
+                            return 0;
+                        }
+                        let lum = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32;
+                        let alpha_f = a as f32 / 255.0;
+                        let boosted = ((255.0 - lum) * 2.2 + 95.0).clamp(0.0, 255.0);
+                        (boosted * alpha_f).round().clamp(0.0, 255.0) as u8
+                    })
+                    .collect();
                 (target_w as usize, target_h as usize, ink)
             }
             Err(_) => (0, 0, Vec::new()),
@@ -450,84 +463,57 @@ mod tests {
     }
 
     #[test]
-    fn preview_english_check() {
-        let s = "#!doc:ltr
+    fn preview_king_receipt() {
+        let s1 = "#!doc:ltr
 [logo]
-#!cs Café & Restaurant
+#!cs الملك للطباعة
 [hr]
-#!hx table 3
-#!b Order #8491\tVISA
-Date\t2026/08/13 9:25 pm
-Cashier\tAhmed
+#!b Order #8491\tCASH
+Date\t2026/12/04 5:25 pm
+Cashier\tأحمد
 [hr]
 #!b ITEM\tQTY\tTOTAL
 [hr]
-قهوة مظبوط (45.00)\t1\t45.00
-فراولة (80.00)\t3\t240.00
-مياه معدنية (13.00)\t1\t13.00
+بانر عادي متر مربع (80.00)\t3\t240.00
+كروت شخصية 100 كارت (120.00)\t2\t240.00
+استيكر فينيل (60.00)\t1\t60.00
 [hr]
-Subtotal\t298.00
-Discount (10%)\t-29.80
-Tax (14%)\t37.55
-#!bs TOTAL\t305.75 EGP
+Subtotal\t540.00
+Discount (10%)\t-54.00
+Tax (14%)\t68.04
+#!bs TOTAL\t554.04 EGP
 [hr]
-#!c Thank you!
-#!c شكراً لزيارتكم
+#!c شكراً لتعاملكم معنا
 [hr]
-#!r شارع كفر العدوي - برج ابو درهوس
-#!l 01067674340 - 01214447212";
-        save_png("check_preview.png", s);
-    }
+#!c فاقوس. شارع الدروس. أمام فرع اتصالات
+#!c بجوار مدرسة المنشأة
+#!bc 01061514136";
+        save_png("../../receipt_sample_1.png", s1);
 
-    #[test]
-    fn preview_takeaway_check() {
-        // Mirrors server::build_takeaway_receipt output for a captain takeaway.
-        let s = "#!doc:ltr
+        let s2 = "#!doc:ltr
 [logo]
-#!cs Café & Restaurant
+#!cs الملك للطباعة
+#!c COPY
 [hr]
-#!c TAKEAWAY - تيك أواي
-#!b Order #8492\t
-Date\t2026/08/13 9:40 pm
-Captain\tMohamed
+#!b Order #—\tINSTAPAY
+Date\t2026/12/04 5:40 pm
+Cashier\tمحمد
+Note\tبانر 3×2 متر مع تركيب حلقات
 [hr]
 #!b ITEM\tQTY\tTOTAL
 [hr]
-قهوة مظبوط (45.00)\t2\t90.00
-ساندوتش حلومي مشوي (60.00)\t1\t60.00
+بانر دبل فيس (110.00)\t6\t660.00
+حلقات كبس نحاس (2.50)\t12\t30.00
+تصميم جرافيك (150.00)\t1\t150.00
 [hr]
-Subtotal\t150.00
-Tax (14%)\t21.00
-#!bs TOTAL\t171.00 EGP
+Subtotal\t840.00
+#!bs TOTAL\t840.00 EGP
 [hr]
-#!c Thank you!
-#!c شكراً لزيارتكم
+#!c شكراً لتعاملكم معنا
 [hr]
-#!r شارع كفر العدوي - برج ابو درهوس
-#!l 01067674340 - 01214447212";
-        save_png("takeaway_preview.png", s);
-    }
-
-    #[test]
-    fn preview_arabic_bon() {
-        let s = "#!compact
-#!doc:rtl
-#!h المطبخ
-#!b بون تحضير
-#!c 2026/08/13 9:25 pm
-#!hx room 1
-#!bs ملاحظة عامة: بدون سكر وسريع لو سمحت
-[hr]
-#!bs الصنف\tالعدد
-[hr]
-#!bs قهوة مظبوط\t2
-#!bs   - ملاحظة: سكر خفيف
-[hr]
-#!bs مياه معدنية\t1
-[hr]
-#!bs ساندوتش حلومي مشوي\t3
-#!bs   - ملاحظة: بدون طماطم
-[hr]";
-        save_png("bon_preview.png", s);
+#!c فاقوس. شارع الدروس. أمام فرع اتصالات
+#!c بجوار مدرسة المنشأة
+#!bc 01061514136";
+        save_png("../../receipt_sample_2.png", s2);
     }
 }

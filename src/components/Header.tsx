@@ -2,9 +2,6 @@ import React, { useState, useEffect } from "react";
 
 interface HeaderProps {
   operatorName: string;
-  currentTable: string | null;
-  onShowTables: () => void;
-  occupiedTablesCount: number;
   onShowInventory: () => void;
   onShowAdmin: () => void;
   onLogout: () => void;
@@ -15,14 +12,10 @@ interface HeaderProps {
   onShowExpensesList: () => void;
   onShowInvoices: () => void;
   onShowWaste: () => void;
-  occupiedRoomsCount: number;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   operatorName,
-  currentTable,
-  onShowTables,
-  occupiedTablesCount,
   onShowInventory,
   onShowAdmin,
   onLogout,
@@ -33,7 +26,6 @@ export const Header: React.FC<HeaderProps> = ({
   onShowExpensesList,
   onShowInvoices,
   onShowWaste,
-  occupiedRoomsCount,
 }) => {
   const [time, setTime] = useState<string>("");
 
@@ -58,7 +50,12 @@ export const Header: React.FC<HeaderProps> = ({
     <header className="pos-header">
       <div className="header-right">
         <div className="header-logo">
-          <span>nu</span>
+          <img
+            src="/king.png"
+            alt="الملك للطباعة"
+            style={{ height: "34px", width: "auto", objectFit: "contain" }}
+          />
+          <span>الملك للطباعة</span>
         </div>
         <div className="operator-info" style={{ display: "flex", alignItems: "center", gap: "10px" }}>
           الكاشير: <strong>{operatorName}</strong>
@@ -190,27 +187,6 @@ export const Header: React.FC<HeaderProps> = ({
             خروج
           </button>
         </div>
-        {typeof currentTable === "string" && currentTable.trim().length > 0 && (
-          <div
-            className="table-select-badge"
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "8px",
-              fontSize: "0.88rem",
-              padding: "5px 14px",
-              backgroundColor: "rgba(59, 130, 246, 0.12)",
-              border: "1px solid rgba(59, 130, 246, 0.35)",
-              borderRadius: "9999px",
-              color: "var(--text-primary)",
-              boxShadow: "0 2px 4px rgba(0, 0, 0, 0.1)",
-            }}
-            title={`الطاولة المحددة: ${currentTable}`}
-          >
-            <span style={{ fontSize: "1rem" }}>🪑</span>
-            <span style={{ fontWeight: "bold" }}>{currentTable}</span>
-          </div>
-        )}
       </div>
 
       <div className="header-left">
@@ -222,43 +198,6 @@ export const Header: React.FC<HeaderProps> = ({
 
         <button className="header-btn" onClick={onShowInventory}>
           المخزن
-        </button>
-
-        <button
-          className="header-btn"
-          onClick={onShowTables}
-          style={{
-            position: "relative",
-            display: "inline-flex",
-            alignItems: "center",
-            gap: "6px",
-          }}
-          title="خريطة الطاولات وغرف البلايستيشن"
-        >
-          <span>خريطة الطاولات والغرف</span>
-          {(occupiedTablesCount > 0 || (occupiedRoomsCount || 0) > 0) && (
-            <span
-              style={{
-                position: "absolute",
-                top: "-8px",
-                right: "-8px",
-                backgroundColor: (occupiedRoomsCount || 0) > 0 ? "#a855f7" : "var(--accent-color)",
-                color: "white",
-                fontSize: "0.75rem",
-                fontWeight: "bold",
-                borderRadius: "10px",
-                minWidth: "20px",
-                height: "20px",
-                padding: "0 5px",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                border: "2px solid var(--bg-secondary)",
-              }}
-            >
-              {occupiedTablesCount + (occupiedRoomsCount || 0)}
-            </span>
-          )}
         </button>
       </div>
     </header>
